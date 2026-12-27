@@ -1,0 +1,38 @@
+*
+!Dockerfile
+!requirements.txt
+!scanner.py
+!iptv.py
+!programme.py
+!radio_guide.py
+!recording.py
+!remote_recording.py
+!recording.js
+!channel_icons.py
+!channel-icons.zip
+!Emby tags/groups.txt
+!Emby tags/??.png
+!rtsp.py
+!national.py
+!search.js
+!receiver.py
+!rds.py
+!preset_store.py
+!presets.html
+!presets.js
+!player.js
+!live.js
+!check.html
+!check.js
+!Easy SDR Scanner.html
+!dab.py
+!dab_worker.cpp
+!build_dab.py
+!welle-2.7.tar.gz
+!freeview.py
+!reception.py
+!freeview.html
+!freeview.js
+!datv.py
+!build_datv.py
+!leansdr-84c59e1.tar.gz

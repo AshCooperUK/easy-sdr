@@ -1,0 +1,12 @@
+services:
+  scanner:
+    environment:
+      SCANNER_RECEIVER: direct
+      SCANNER_ONLINE_GUIDE: "${SCANNER_ONLINE_GUIDE:-1}"
+      SCANNER_IPTV_IP: "${SCANNER_IPTV_IP:-127.0.0.1}"
+    ports:
+      - "${SCANNER_IPTV_IP:-127.0.0.1}:8790:8790"
+      - "${SCANNER_IPTV_IP:-127.0.0.1}:8554:8554"
+    group_add: ["${SDR_GROUP:-0}"]
+    devices:
+      - "${SDR_DEVICE:?Use the Linux launcher to select your RTL-SDR}:${SDR_DEVICE}:rw"

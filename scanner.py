@@ -1,0 +1,492 @@
+"""Local browser host. Run with --open to start or reopen the scanner."""
+import contextlib
+import freeview
+import iptv
+import programme
+import radio_guide
+import recording
+from remote_recording import Remote
+from functools import partial
+import logging
+import os
+import json
+import queue
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if sys.platform=='win32':
+    sys.path.insert(0, str(ROOT / '.runtime'))
+from websockets.sync.server import serve
+from websockets.exceptions import ConnectionClosed
+from receiver import capture, DEFAULT_PLAN
+from preset_store import PresetStore
+from national import groups as national_groups
+
+CONTAINER = os.getenv('SCANNER_CONTAINER') == '1'
+BRIDGE = '--helper' in sys.argv
+EXTERNAL = not BRIDGE and ('--desktop' in sys.argv or os.getenv('SCANNER_RECEIVER') == 'helper')
+ADDRESS = '0.0.0.0' if CONTAINER else '127.0.0.1'
+PORT = 8787 if BRIDGE else 8080
+HOST = f"127.0.0.1:{int(os.getenv('SCANNER_PORT', PORT)) if CONTAINER else PORT}"
+URL = 'http://' + HOST
+ORIGINS = ['http://127.0.0.1:8080', 'http://127.0.0.1:18085'] if BRIDGE else [URL]
+READY = 'Easy SDR 4 ' + ('helper' if BRIDGE else 'docker' if CONTAINER else 'windows' if EXTERNAL else 'local')
+STREAM = '127.0.0.1:8787' if EXTERNAL else HOST
+DATA = ROOT/'.scanner-data'
+
+
+def page(demo=False):
+    # Use the approved demo's exact markup and CSS. No simulation script is
+    # included in the served page, even while the receiver is unavailable.
+    source = (ROOT / 'Easy SDR Scanner.html').read_text(encoding='utf-8')
+    if demo:
+        return source.replace('<script>', '<script src="/demo.js"></script>').split('</script>',1)[0] + '</script></body></html>'
+    markup, _ = source.split('<script>', 1)
+    markup = (markup.replace('DEMO MODE', 'CONNECTING')
+              .replace('Simulated waterfall', 'Live waterfall')
+              .replace('Scanner demo', 'Scanner live').replace('Touch demo', 'Touch live'))
+    manager = (ROOT/'presets.html').read_text(encoding='utf-8')
+    tv = (ROOT/'freeview.html').read_text(encoding='utf-8')
+    return markup + manager + tv + f'<script src="/presets.js"></script><script src="/search.js"></script><script src="/recording.js"></script><script src="/live.js" data-stream="{STREAM}"></script><script src="/freeview.js"></script></body></html>'
+
+
+def request(conn, req):
+    if req.headers.get('Host') != HOST:
+        return conn.respond(403, 'Local access only')
+    if (not EXTERNAL and req.path in ('/home-tv','/remote-record')) or (not BRIDGE and req.path=='/record'):
+        if req.headers.get('Origin') not in ORIGINS:
+            return conn.respond(403,'Local app only')
+        return None
+    if (not EXTERNAL and req.path in ('/stream','/probe','/freeview')) or (not BRIDGE and req.path=='/library'):
+        return None
+    if req.path == '/ready':
+        body, mime = READY, 'text/plain'
+    elif BRIDGE:
+        return conn.respond(404, 'Receiver helper only')
+    elif req.path == '/':
+        body, mime = page(), 'text/html'
+    elif req.path == '/radio-now':
+        titles = radio_guide.now_playing(DATA,iptv.Catalogue(DATA).items.values())
+        body, mime = json.dumps(titles), 'application/json'
+    elif req.path == '/demo':
+        body, mime = page(True), 'text/html'
+    elif req.path == '/demo.js':
+        body = (ROOT/'Easy SDR Scanner.html').read_text(encoding='utf-8').split('<script>',1)[1].split('</script>',1)[0]
+        mime = 'text/javascript'
+    elif req.path == '/check':
+        body = (ROOT/'check.html').read_text(encoding='utf-8').replace('@@STREAM@@', STREAM)
+        mime = 'text/html'
+    elif req.path in ('/freeview.js', '/live.js', '/player.js', '/presets.js', '/check.js', '/search.js', '/recording.js'):
+        body, mime = (ROOT/req.path[1:]).read_text(encoding='utf-8'), 'text/javascript'
+    elif req.path == '/favicon.ico':
+        return conn.respond(204, '')
+    else:
+        return conn.respond(404, 'Not found')
+    response = conn.respond(200, body)
+    del response.headers['Content-Type']
+    response.headers['Content-Type'] = mime + '; charset=utf-8'
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'none'; media-src blob:; script-src 'self'; style-src 'unsafe-inline'; "
+        f"connect-src 'self' ws://{HOST} ws://{STREAM}; frame-ancestors 'none'; base-uri 'none'")
+    return response
+
+
+def parse_plan(message):
+    items = json.loads(message)
+    if not isinstance(items,list) or len(items) not in (16,40):
+        raise ValueError('Expected 16 or 40 slots')
+    result = []
+    for item in items:
+        if item is None:
+            result.append(None)
+        elif (isinstance(item,list) and (len(item)==2 or
+              (len(item)==3 and item[2] is True and item[1] in ('NFM','AM','WFM')) or
+              (len(item)==3 and item[1]=='DAB' and type(item[2]) is int and 0<=item[2]<=65535))
+              and type(item[0]) is int
+              and 25_000_000<=item[0]<=1_750_000_000 and item[1] in ('NFM','AM','WFM','DAB','RF')):
+            result.append(tuple(item))
+        else:
+            raise ValueError('Invalid receiver channel')
+    freqs = [v[0] for v in result if v]
+    modes = {v[1] for v in result if v}
+    if (modes & {'DAB','RF'} and len(freqs)!=1) or ('WFM' in modes and (len(modes)>1 or len(freqs)>5)):
+        raise ValueError('Separate wideband and narrowband channels')
+    if not freqs or max(freqs)-min(freqs)>400_000 or len(set(freqs))!=len(freqs):
+        raise ValueError('Invalid receiver window')
+    return tuple(result)
+
+
+def parse_gain(value):
+    if value == 'auto':
+        return None
+    gain = float(value)
+    if not -20 <= gain <= 80:
+        raise ValueError('Invalid RF gain')
+    return gain
+
+
+class Radio:
+    """Share a single receiver. Discard stale blocks rather than queueing delay."""
+    remote = None
+
+    def __init__(self, source=None, data=DATA):
+        self.source = source or partial(capture, gain_request=self.current_gain, report_gain=self.report_gain)
+        self.gain_requests = {}
+        self.gain_status = None
+        self.tabs = {}
+        self.tv_active = False
+        self.capturing = False
+        self.monitors = set()
+        self.lock = threading.Condition()
+        self.remote = Remote(self,data,parse_plan,parse_gain)
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def current_plan(self):
+        with self.lock:
+            if self.tv_active or not self.tabs:
+                return None
+            if self.remote and self.remote.tab:
+                return self.tabs[self.remote.tab]
+            return next((p for p in reversed(self.tabs.values()) if p),DEFAULT_PLAN)
+
+    def current_gain(self):
+        # The browser controlling the current receiver window owns its gain.
+        with self.lock:
+            if self.remote and self.remote.tab:
+                return self.gain_requests.get(self.remote.tab)
+            for tab, plan in reversed(self.tabs.items()):
+                if plan:
+                    return self.gain_requests.get(tab)
+            return None
+
+    def report_gain(self, control):
+        with self.lock:
+            self.gain_status = 'gain:'+json.dumps(dict(steps=control.gains, applied=control.setting,
+                manual=control.manual is not None and bool(control.gains)))
+
+    def broadcast(self, message):
+        with self.lock:
+            if not self.tabs:
+                return False
+            for tab in self.tabs:
+                if tab.full():
+                    with contextlib.suppress(queue.Empty):
+                        tab.get_nowait()
+                tab.put_nowait(message)
+            return True
+
+    def run(self):
+        while True:
+            with self.lock:
+                self.lock.wait_for(lambda: self.tabs and not self.tv_active and not self.capturing)
+                self.capturing = True
+            try:
+                self.source(self.broadcast, lambda: bool(self.monitors), self.current_plan)
+            except Exception as error:
+                logging.warning('Receiver: %s', error)
+                self.broadcast(receiver_error(error))
+                time.sleep(2)
+            finally:
+                with self.lock:
+                    self.capturing = False
+                    self.lock.notify_all()
+
+    def refresh_guide(self, data, stopping):
+        # Reserve the same capture slot as radio, at lower priority than every
+        # listener. An exclusive TV request waits for the current USB read only.
+        def interrupted():
+            with self.lock:
+                return bool(stopping.is_set() or self.tabs or self.tv_active)
+        with self.lock:
+            if self.capturing or interrupted():
+                return False
+            self.capturing = True
+        try:
+            return freeview.refresh_guide(data,interrupted)
+        finally:
+            with self.lock:
+                self.capturing = False
+                self.lock.notify_all()
+
+    def guide_loop(self, data, stopping):
+        delay = 30
+        while not stopping.wait(delay):
+            delay = 60
+            try:
+                if self.refresh_guide(data,stopping):
+                    delay = 30*60
+            except Exception as error:
+                logging.info('Freeview guide refresh deferred: %s',error)
+                delay = 300
+
+    @contextlib.contextmanager
+    def exclusive(self, owner):
+        # Stop the radio at a normal USB block boundary. Wait for close()
+        # before acquiring the same interface in DVB-T mode.
+        with self.lock:
+            if self.tv_active:
+                raise iptv.Busy()
+            self.tv_active = owner
+            self.lock.notify_all()
+        try:
+            self.broadcast(owner+':pause')
+            with self.lock:
+                ready = self.lock.wait_for(lambda: not self.capturing, timeout=6)
+            if not ready:
+                raise iptv.Busy()
+            yield
+        finally:
+            with self.lock:
+                self.tv_active = False
+                self.broadcast('tv:resume')
+                self.lock.notify_all()
+
+    def television(self, socket):
+        try:
+            with self.exclusive('tv'):
+                freeview.session(socket, DATA/'freeview.json')
+        except iptv.Busy:
+            socket.send(json.dumps(dict(error='Receiver busy. Close other TV players to use Freeview.')))
+
+    def probe(self, socket):
+        # Listen for a real sample block without requesting a new frequency.
+        tab = queue.Queue(maxsize=1)
+        with self.lock:
+            self.tabs[tab] = None
+            self.lock.notify()
+        try:
+            message = tab.get(timeout=7)
+            socket.send('live' if isinstance(message,tuple) else message)
+        except queue.Empty:
+            socket.send('No data yet. Reconnect the USB receiver and try again.')
+        finally:
+            with self.lock:
+                self.tabs.pop(tab,None)
+
+    def read_controls(self, socket, tab):
+        # Apply one coherent update per batch. During a slow USB retune a
+        # browser can send many stations, of which only the last is relevant.
+        # Bound the work so a busy client cannot starve outgoing radio data.
+        request = None
+        monitor = gain = None
+        gain_changed = False
+        for _ in range(64):
+            try:
+                control = socket.recv(timeout=0)
+            except TimeoutError:
+                break
+            if control in ('monitor', 'squelch'):
+                monitor = control == 'monitor'
+            elif isinstance(control,str) and control.startswith('gain:'):
+                try:
+                    gain = parse_gain(control[5:])
+                except ValueError:
+                    raise ValueError('Invalid RF gain') from None
+                gain_changed = True
+            elif isinstance(control,str) and control.startswith('tune:'):
+                try:
+                    request = parse_plan(control[5:])
+                except ValueError:
+                    raise ValueError('Invalid preset frequencies') from None
+        with self.lock:
+            if monitor is not None:
+                (self.monitors.add if monitor else self.monitors.discard)(tab)
+            if gain_changed:
+                self.gain_requests[tab] = gain
+            if request is not None:
+                self.tabs.pop(tab)
+                self.tabs[tab] = request
+        return request, gain_changed
+
+    def handle(self, socket):
+        tab = queue.Queue(maxsize=5)
+        with self.lock:
+            self.tabs[tab] = None
+            self.lock.notify()
+        acknowledged = None
+        last_gain = None
+        requested = None
+        try:
+            while True:
+                try:
+                    message = tab.get(timeout=3)
+                except queue.Empty:
+                    message = str(self.tv_active)+':pause' if self.tv_active else 'Waiting for the USB receiver…'
+                if isinstance(message,tuple):
+                    plan, data = message
+                    if plan == (requested or DEFAULT_PLAN):
+                        status = self.gain_status
+                        if tab in self.gain_requests and status and status != last_gain:
+                            socket.send(status)
+                            last_gain = status
+                        if requested and acknowledged != plan:
+                            socket.send('tuned:'+json.dumps(plan,separators=(',',':')))
+                            acknowledged = plan
+                        socket.send(data)
+                    elif requested and acknowledged != 'busy' and plan == self.current_plan() and not self.remote.tab:
+                        socket.send('Another tab is using the receiver. Select a channel to resume.')
+                        acknowledged = 'busy'
+                else:
+                    socket.send(message)
+                    acknowledged = None
+                try:
+                    new_plan, gain_changed = self.read_controls(socket, tab)
+                except ValueError as error:
+                    socket.close(1008, str(error))
+                    return
+                if gain_changed:
+                    last_gain = None
+                if new_plan is not None:
+                    requested = new_plan
+                    acknowledged = None
+        except ConnectionClosed:
+            pass
+        finally:
+            with self.lock:
+                self.monitors.discard(tab)
+                self.tabs.pop(tab,None)
+                self.gain_requests.pop(tab,None)
+
+
+def receiver_error(error):
+    if isinstance(error, ImportError):
+        return 'Receiver software missing. Run setup again.'
+    if isinstance(error, FileNotFoundError):
+        return 'No RTL-SDR found. Plug it in and check the driver.'
+    if 'busy' in str(error).lower():
+        return 'Receiver busy. Close SDR++ and other radio apps.'
+    return 'Cannot read USB. Check the driver and close other radio apps.'
+
+
+def already_running():
+    try:
+        with urllib.request.urlopen(URL+'/ready',timeout=1) as result:
+            return result.read(100).decode() == READY
+    except (OSError, ValueError):
+        return False
+
+
+def stop_on_request(server, initial, active, lock, stopping, sharing):
+    # The Windows launcher can release both local ports before an update.
+    while True:
+        time.sleep(.4)
+        if stop_marker()!=initial:
+            # Closing the listener alone leaves existing browser streams and
+            # their USB owner alive after a restart.
+            with lock:
+                stopping.set()
+                clients = list(active)
+            for client in clients:
+                with contextlib.suppress(ConnectionClosed,OSError):
+                    client.close(1001,'Scanner restarting')
+            if sharing:
+                sharing.close()
+            server.shutdown()
+            return
+
+
+def stop_marker():
+    try:
+        return (DATA/'stop.local').stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+def main():
+    initial = stop_marker()
+    launch = '--open' in sys.argv
+    if already_running():
+        if launch:
+            webbrowser.open(URL)
+        return
+    logging.getLogger('websockets.server').setLevel(logging.CRITICAL)
+    radio = None if EXTERNAL else Radio()
+    sharing = iptv.Sharing(radio,DATA) if radio else None
+    store = None if BRIDGE else PresetStore(DATA/'presets.json',national_groups)
+    active,lock,stopping = set(),threading.Lock(),threading.Event()
+    def handle(socket):
+        with lock:
+            if stopping.is_set():
+                return
+            active.add(socket)
+        try:
+            if socket.request.path=='/library':
+                store.handle(socket)
+            elif socket.request.path=='/record':
+                recording.session(socket, DATA)
+            elif socket.request.path=='/remote-record':
+                radio.remote.handle(socket)
+            elif socket.request.path=='/home-tv':
+                for action in socket:
+                    if isinstance(action,str) and action.startswith('emby:') and len(action)<32:
+                        socket.send(json.dumps(sharing.change('emby',action[5:])))
+                        continue
+                    if isinstance(action,str) and action.startswith('login:') and len(action)<512:
+                        login = json.loads(action[6:])
+                        socket.send(json.dumps(sharing.change('login',login.get('username'),login.get('password'))))
+                        continue
+                    if action not in ('status','enable','disable','reset','rtspOn','rtspOff','links','download','downloadPrompt'):
+                        break
+                    socket.send(json.dumps(sharing.change(action)))
+            elif socket.request.path=='/freeview':
+                server_tv = sharing.server
+                if server_tv:
+                    freeview.session(socket,DATA/'freeview.json',server_tv.hub)
+                else:
+                    radio.television(socket)
+            elif socket.request.path=='/probe':
+                radio.probe(socket)
+            else:
+                radio.handle(socket)
+        finally:
+            with lock:
+                active.discard(socket)
+    with serve(handle, ADDRESS, PORT, process_request=request,
+               origins=ORIGINS, compression=None, max_size=4*1024*1024,
+               ping_interval=10, ping_timeout=10, close_timeout=1) as server:
+        if radio:
+            guide_worker = threading.Thread(target=radio.guide_loop,args=(DATA,stopping),daemon=True)
+            guide_worker.start()
+            art_worker = None
+            radio_guide_worker = None
+            if os.getenv('SCANNER_ONLINE_GUIDE','1')!='0':
+                art_worker = threading.Thread(target=programme.worker,
+                                               args=(DATA,stopping,lambda:bool(radio.tv_active)),daemon=True)
+                art_worker.start()
+                radio_guide_worker = threading.Thread(target=radio_guide.worker,
+                    args=(DATA,lambda:iptv.Catalogue(DATA).items.values(),stopping,
+                          lambda:bool(radio.tv_active) or not sharing.server),daemon=True)
+                radio_guide_worker.start()
+        if not CONTAINER and sys.platform=='win32':
+            threading.Thread(target=stop_on_request,args=(server,initial,active,lock,stopping,sharing),daemon=True).start()
+        if launch:
+            webbrowser.open(URL)
+        try:
+            server.serve_forever()
+        finally:
+            stopping.set()
+            if radio:
+                radio.remote.stop()
+                guide_worker.join(timeout=3)
+                if art_worker:
+                    art_worker.join(timeout=1)
+                if radio_guide_worker:
+                    radio_guide_worker.join(timeout=1)
+            if sharing:
+                sharing.close()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        if sys.platform == 'win32' and '--open' in sys.argv:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, f'Could not start the scanner.\n{error}', 'Easy SDR', 16)
+        raise

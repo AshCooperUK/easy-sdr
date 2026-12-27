@@ -1,0 +1,22 @@
+name: easy-sdr
+services:
+  scanner:
+    build: .
+    restart: unless-stopped
+    user: "${SCANNER_USER:-0:0}"
+    environment:
+      SCANNER_RECEIVER: helper
+      SCANNER_PORT: "${SCANNER_PORT:-8080}"
+    ports:
+      - "127.0.0.1:${SCANNER_PORT:-8080}:8080"
+    volumes:
+      - ./.scanner-data:/app/.scanner-data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request as u; req=u.Request('http://127.0.0.1:8080/ready',headers={'Host':'127.0.0.1:'+os.environ['SCANNER_PORT']}); assert u.urlopen(req,timeout=2).read()==b'Easy SDR 4 docker' and os.access('/app/.scanner-data', os.W_OK)"]
+      interval: 15s
+      start_period: 3s
+      timeout: 4s
+      retries: 3

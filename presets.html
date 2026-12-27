@@ -1,0 +1,401 @@
+<style>
+#waterfall .traceScale {background:#07182b;color:#c9dced;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:6px 10px;font:600 12px Consolas,monospace}
+#waterfall .traceScale span:nth-child(2) {color:#97f7dd}
+#waterfall .traceScale span:last-child {text-align:right}
+#waterfall canvas {height:clamp(95px,18cqw,135px)}
+@container (max-width:400px) {
+  #waterfall .traceScale {font-size:11px;padding-inline:5px}
+}
+#connectionHelp {margin:0 0 12px;font-size:14px}
+#connectionHelp button {padding:5px 13px;min-height:36px;font-size:14px;margin-right:5px}
+#connectionHelp a {color:var(--action)}
+#bank {cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bank:hover,#bank:focus-visible {text-decoration:underline;text-underline-offset:3px}
+#bank:focus-visible {outline:2px solid var(--lit)}
+#mode,#meter {flex-shrink:0}
+#dabStation {flex:1;min-width:0;max-width:100%;text-overflow:ellipsis;background:transparent;color:inherit;
+  line-height:1.12;font-family:inherit;font-weight:650;font-size:clamp(21px,5.6cqw,44px);
+  padding:0;border:none;border-bottom:1px solid #89ecc066;cursor:pointer;letter-spacing:-.6px}
+#dabStation option {background:var(--key);color:var(--ink);font-size:17px;letter-spacing:normal}
+#dabStation:focus-visible {outline:2px solid var(--lit)}
+#channel {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen {grid-template-columns:minmax(0,1fr)}
+.actions {grid-template-columns:1.14fr 1.36fr 1.16fr .9fr .9fr}
+.actions button {font-size:clamp(14px,2.35cqw,18px)}
+#hold[aria-pressed=true] {background:var(--lit);border-color:var(--lit);color:#092920}
+#fineTune {border:1px solid #89ecc080;background:none;color:var(--lit);min-height:32px;font-size:13px;padding:4px 10px;border-radius:8px;box-shadow:none}
+#fineTune[aria-pressed=true] {background:var(--lit);color:#092920}
+#fineTune span {font:600 12px Consolas,monospace;white-space:nowrap}
+#fineTune[aria-pressed=true] span {display:inline-block;min-width:10ch;text-align:right}
+@container (max-width:460px) {
+  .detail #frequency {flex-basis:100%}
+  .detail:has(#fineTune[hidden]) #frequency {flex-basis:auto}
+  #fineTune[aria-pressed=true] span {min-width:9ch;font-size:11px}
+}
+.detail {display:flex;flex-wrap:wrap;justify-content:flex-start}
+.detail #caption {margin-left:auto}
+@container (max-width:600px) {
+  .detail #caption {flex:1 1 100%;text-align:left}
+  #fineTune {font-size:12px;padding:4px 7px}
+}
+@container (max-width:540px) {
+  .actions {gap:7px 5px;grid-template-columns:repeat(6,minmax(0,1fr))}
+  .actions button {grid-column:span 2}
+  .actions #hold,.actions #skip {grid-column:span 3}
+  .actions button {font-size:clamp(13px,3.6cqw,16px);line-height:1.12;text-wrap:balance}
+}
+#presets {margin-top:14px}
+:is(#drum,#tvDrum) {min-width:0;position:relative;overflow:hidden;background:light-dark(#cedade,#1a2329);border-radius:13px;box-shadow:inset 0 3px 8px #0002;touch-action:none;user-select:none;cursor:grab}
+:is(#drum,#tvDrum):active {cursor:grabbing}
+:is(#drum,#tvDrum):focus-visible,#frequency:focus-visible {outline:2px solid var(--lit);outline-offset:2px}
+:is(#drum,#tvDrum) .slot {height:52px;padding:0 5%;display:grid;align-items:center;gap:10px;grid-template-columns:12% 1fr auto;color:var(--sub);font-size:17px;font-weight:600}
+:is(#drum,#tvDrum) .slot.current {height:58px;font-size:20px;color:#092920;background:var(--lit)}
+:is(#drum,#tvDrum) .slot strong,:is(#drum,#tvDrum) .slot small {font-family:Consolas,monospace}
+:is(#drum,#tvDrum) em {font-style:normal}
+:is(#drum,#tvDrum) .slot small {font-size:15px;font-weight:500}
+:is(#drum,#tvDrum) .slot span,:is(#quick,#tvQuick) span,:is(#quick,#tvQuick) small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+:is(#quick,#tvQuick) {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+:is(#quick,#tvQuick) button {display:grid;align-content:center;gap:2px;font-size:15px;line-height:1.2;min-height:54px}
+:is(#quick,#tvQuick) button.empty {color:var(--sub);border-style:dashed;box-shadow:none;background:none}
+:is(#quick,#tvQuick) small {font-size:12px;font-weight:500}
+:is(#quick,#tvQuick) button {user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#saveManual {background:none;color:var(--lit);box-shadow:none;border:1px solid #89ecc080;font-size:13px;min-height:32px;padding:4px 10px;border-radius:8px}
+#directFields .presetDetails {display:grid;grid-template-columns:95px minmax(0,1fr);gap:10px}
+#tuneDialog {max-height:94svh;overflow:auto}
+#tuneDialog .row button {padding-inline:10px}
+#tuneDialog .row button:disabled {opacity:.6}
+@container (max-width:430px) {
+  .detail #caption {margin-top:0;text-align:left}
+  #saveManual {padding-inline:6px;font-size:12px}
+}
+#frequency {touch-action:manipulation;cursor:text;user-select:none;white-space:nowrap;position:relative}
+#frequency::before {content:"";position:absolute;inset:-8px 0}
+#frequency:hover {text-decoration:underline dotted;text-underline-offset:4px}
+#copyStatus:empty {display:none}
+#copyStatus {color:var(--lit);font-size:13px}
+#copyStatus:not(:empty) + #caption {display:none}
+.controlDialog label {display:grid;gap:6px;margin-top:15px;color:var(--sub)}
+.controlDialog input,.controlDialog select {background:var(--key);color:var(--ink);border:1px solid var(--edge);min-height:46px;font-size:16px;border-radius:10px;padding:6px 10px;width:100%;min-width:0}
+.controlDialog [role=alert]:not(:empty) {margin-top:12px;color:light-dark(#a83933,#ffb6a9)}
+.controlDialog .row {flex-wrap:wrap}
+.radio > footer {display:grid;grid-template-columns:minmax(200px,1fr) repeat(4,auto);gap:0 8px}
+.radio > footer .volume {display:grid;grid-template-columns:minmax(0,1fr) 52px 42px;grid-column:1;min-width:0}
+.radio > footer .volume input {grid-area:1/1;width:100%;min-width:0;margin:0}
+.radio > footer .volume output {grid-area:1/3;text-align:right}
+.radio > footer button {grid-row:1/3;white-space:nowrap}
+.radio > footer #mute {grid-column:2}
+.radio > footer #favourites {grid-column:3}
+.radio > footer #toggle {grid-column:4}
+.radio > footer #openAdvanced {grid-column:5}
+@container (max-width:705px) {
+  .radio > footer {grid-template-columns:repeat(4,1fr)}
+  .radio > footer .volume {grid-column:1/-1}
+  .radio > footer button {grid-row:3;padding-inline:5px}
+  .radio > footer #mute {grid-column:1}
+  .radio > footer #favourites {grid-column:2}
+  .radio > footer #toggle {grid-column:3}
+  .radio > footer #openAdvanced {grid-column:4}
+}
+@container (max-width:485px) {
+  .radio > footer {grid-template-columns:repeat(2,1fr);row-gap:4px}
+  .radio > footer #toggle {grid-area:4/1}
+  .radio > footer #openAdvanced {grid-area:4/2}
+  .radio > footer button {font-size:clamp(12px,3.7cqw,14px);min-height:42px}
+}
+#openHomeTV {width:100%;margin-top:8px}
+#homeTV {max-height:94svh;overflow:auto}
+#homeTV p {line-height:1.4;font-size:14px}
+#homeTV .row {gap:7px}
+#homeTV .row button {min-height:40px}
+#homeTV input {font-family:Consolas,monospace}
+#homeTV summary {font-weight:650;cursor:pointer;padding:10px 0}
+#homeTV details {border-top:1px solid var(--edge);margin-top:12px}
+#homeTV .row {margin-top:10px}
+#homeTV label {margin-top:9px;font-size:14px}
+#homeTV .row button {padding-inline:8px}
+#homeTV input,#homeTV select {min-height:39px}
+#homeTV .checkHome {display:flex;align-items:center;gap:10px}
+#homeTV .checkHome input {min-height:18px;width:18px;accent-color:var(--action)}
+#homeTV .homeCopy {font-size:14px;color:var(--action);overflow-wrap:anywhere;margin-top:8px}
+#homeTV .homeAction {width:100%;min-height:40px;font-size:14px}
+#homeTVStatus {overflow-wrap:anywhere}
+#homeTV .homeHelp {margin:9px 0}
+#homeTV h2 {font-size:21px}
+#homeTVStatus {color:var(--action);margin-top:12px}
+#advanced {max-height:94svh;overflow:auto}
+#record {margin-left:auto;white-space:nowrap;min-height:30px;padding:4px 10px;font-size:13px;box-shadow:none;border-radius:8px}
+#record::before {content:"";display:inline-block;width:8px;height:8px;background:currentColor;border-radius:50%;margin-right:6px}
+#record[aria-pressed=true] {color:white;background:#bd263b;border-color:#e94a60}
+#record.capturing::before {border-radius:1px}
+#record:disabled {opacity:.48}
+.radio header #record + #openTV {margin-left:0}
+#recordNotice {position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:2;pointer-events:none;
+  width:max-content;max-width:94vw;padding:9px 14px;border:1px solid var(--edge);border-radius:10px;
+  background:var(--shell);box-shadow:0 3px 14px #0003;color:var(--ink);font-size:13px;overflow-wrap:anywhere}
+#recordNotice.error {color:light-dark(#a83933,#ffb6a9)}
+@container (max-width:465px) {
+  .radio:has(#record) header {font-size:0;gap:5px}
+  .radio:has(#record) header::before {content:"EASY SDR";font-size:11px;letter-spacing:0}
+  #record {padding-inline:7px;font-size:12px}
+}
+@container (max-width:355px) {
+  .radio:has(#record) header::before {display:none}
+  .radio header #record {margin-left:0}
+}
+#recordMode {display:flex;align-items:center;gap:8px;justify-content:space-between;margin-top:15px}
+#recordMode button {display:flex;align-items:center;gap:7px;background:none;box-shadow:none;min-height:38px;padding:3px;font-size:14px}
+#recordMode i {display:block;width:38px;padding:3px;background:var(--action);border-radius:16px}
+#recordMode i::after {content:"";display:block;width:16px;height:16px;border-radius:50%;background:var(--on)}
+#recordMode [aria-checked=true] i::after {margin-left:auto}
+#recordMode [aria-checked=false] b:last-child,#recordMode [aria-checked=true] b:first-child {color:var(--sub);font-weight:400}
+#advanced p {line-height:1.4;font-size:14px;margin:10px 0}
+#gainSlider {padding:0;accent-color:var(--action);margin:0}
+#gainValue,#gainLive {color:var(--action);font-variant-numeric:tabular-nums}
+#clearQuick,#clearTVQuick {color:light-dark(#a83933,#ffb6a9)}
+#choices {max-height:52svh;overflow-y:auto;padding:3px 2px 5px}
+@container (max-width:520px) {
+  :is(#drum,#tvDrum) .slot {padding:0 4%;font-size:14px;grid-template-columns:30px 1fr auto;gap:4px;height:47px}
+  :is(#drum,#tvDrum) .slot.current {font-size:15px;height:54px}
+  :is(#drum,#tvDrum) .slot small {font-size:12px}
+  :is(#drum,#tvDrum) .slot small em {display:none}
+  :is(#quick,#tvQuick) {gap:4px}
+  :is(#quick,#tvQuick) button {font-size:12px}
+  :is(#quick,#tvQuick) small {font-size:11px}
+}
+.keys button.named {display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:1px;justify-items:center;font-size:14px;line-height:1.1}
+.keys .named small {font-size:12px;max-width:95%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#manageLink {width:100%;margin-top:12px}
+#library {width:min(660px,96vw);max-height:95svh;padding:0;overflow:auto}
+#library .body {padding:18px 20px 8px}
+#library .line {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#library .heading {justify-content:space-between;margin-bottom:16px}
+#library button,#manageLink {min-height:40px;padding:7px 12px;font-size:14px;border-radius:10px}
+#library input,#library select {color:var(--ink);background:var(--key);font:inherit;min-height:40px;min-width:0;width:100%;padding:7px 10px;border-radius:9px;border:1px solid var(--edge)}
+#library label {display:grid;gap:5px;color:var(--sub);min-width:0;font-size:13px;font-weight:600}
+#library .group-select {flex:1 1 140px}
+#library .muted {color:var(--sub);font-size:13px}
+#library .pack {background:var(--key);border:1px solid var(--edge);padding:12px;margin-block:13px;border-radius:13px}
+#library .fields {display:grid;grid-template-columns:82px minmax(0,1.4fr) minmax(112px,1fr) 90px;gap:9px}
+#library .fields input,#library select {font-size:15px}
+#library .form-actions {justify-content:flex-end;margin-top:12px}
+#library #copyTo {flex:1 1 145px;max-width:220px;margin-right:auto;font-size:14px}
+#library .plain {box-shadow:none;border-color:transparent;background:none;color:var(--action);padding:6px}
+#library .plain:hover {text-decoration:underline}
+#library .danger {color:light-dark(#a83933,#ffb6a9)}
+#library .minor {gap:10px}
+#finder {width:min(530px,96vw);max-height:94svh;padding:20px;overflow:auto}
+#finder h2 {margin:0 0 10px}
+#finder p,#finder small,#groupInfo {color:var(--sub);font-size:14px;line-height:1.45}
+#finder select {width:100%;padding:10px;font:inherit;background:var(--key);color:var(--ink);border:1px solid var(--edge);border-radius:10px}
+#finder footer {display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#finder button {font-size:14px;padding:8px 12px;min-height:40px}
+#finder .main {margin-left:auto}
+#finder progress {width:100%;accent-color:var(--action)}
+#finder input {accent-color:var(--action);width:18px;height:18px;flex-shrink:0}
+#finder label {display:flex;align-items:center;gap:8px;font-size:15px;line-height:1.3;min-height:41px;border-bottom:1px solid var(--edge);cursor:pointer}
+#findList {max-height:38svh;overflow-y:auto;overscroll-behavior:contain}
+#findList small {margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+#findStatus {font-size:14px;color:var(--action);margin:10px 0}
+#groupInfo {font-size:13px;margin-top:2px}
+#groupInfo a {color:var(--action)}
+#library #removeGroup {margin-left:auto}
+#library .item {display:grid;grid-template-columns:32px minmax(0,1fr) auto auto;align-items:center;gap:8px;border-top:1px solid var(--edge);padding:7px 0}
+#library .item strong,#library .item small {display:block;overflow-wrap:anywhere}
+#library .item small {color:var(--sub);margin-top:3px;font-size:12px;font-variant-numeric:tabular-nums}
+#library .item .number {font:bold 14px Consolas,monospace;text-align:center;color:var(--action)}
+#library #groupRows {max-height:28svh;overflow:auto;overscroll-behavior:contain;margin-block:8px}
+#library .bottom {position:sticky;bottom:0;background:var(--shell);padding:12px 20px 16px;border-top:1px solid var(--edge)}
+#library .bottom .main {margin-left:auto;min-width:126px}
+#library #notice:not(:empty) {margin:0 0 10px;color:var(--action);overflow-wrap:anywhere}
+#library #notice.error {color:light-dark(#a83933,#ffb6a9)}
+#library .transfer {margin-top:12px;border-top:1px solid var(--edge);padding-top:10px}
+#library summary {cursor:pointer;font-weight:600;padding:5px 0}
+#library .transfer .line {margin-bottom:5px}
+@media(max-width:540px){
+  #library .fields {grid-template-columns:82px minmax(0,1fr) 90px}
+  #library .fields label:nth-child(2) {grid-column:2/-1}
+  #library .fields label:nth-child(3) {grid-column:1/3}
+  #library .body {padding:14px 12px 6px}
+  #library .bottom {padding:10px 12px 14px}
+  #library button {font-size:13px;padding:6px 9px}
+  #library .item {gap:4px;grid-template-columns:22px minmax(0,1fr) auto auto}
+  #library .item small {font-size:11px}
+  #library .minor {gap:2px}
+  #library input,#library select,#library .fields input {font-size:16px}
+}
+</style>
+<dialog id="quickDialog" class="controlDialog" aria-labelledby="quickTitle">
+  <form id="quickForm">
+    <h2 id="quickTitle">Quick favourites</h2>
+    <label>Button<select id="quickSlot"></select></label>
+    <label>Group<select id="quickGroup"></select></label>
+    <label>Channel<select id="quickChannel"></select></label>
+    <div role="alert" id="quickError"></div>
+    <div class="row">
+      <button type="button" id="clearQuick">Clear</button>
+      <button type="button" id="cancelQuick">Cancel</button>
+      <button class="main" id="saveQuick">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="tuneDialog" class="controlDialog" aria-labelledby="tuneTitle">
+  <form id="tuneForm">
+    <h2 id="tuneTitle">Tune frequency</h2>
+    <label>Frequency (MHz)<input id="directMHz" inputmode="decimal" required autocomplete="off" autofocus></label>
+    <label>Mode<select id="directMode"><option value="">Auto</option><option>NFM</option><option>AM</option><option>WFM</option><option value="DAB">DAB / DAB+</option><option value="RF">RF (signal only)</option></select></label>
+    <div id="directFields" hidden>
+      <label>Save to group<select id="directGroup"></select></label>
+      <label id="directNewLabel" hidden>New group name<input id="directNew" maxlength="36" autocomplete="off"></label>
+      <div class="presetDetails">
+        <label>Preset<input id="directSlot" type="number" inputmode="numeric" min="1" max="100000"></label>
+        <label>Channel name<input id="directName" maxlength="40" placeholder="Optional" autocomplete="off"></label>
+      </div>
+    </div>
+    <div role="alert" id="tuneError"></div>
+    <div class="row"><button type="button" id="cancelTune">Cancel</button><button type="button" id="saveAsPreset">Save as preset</button><button class="main" id="submitTune">Tune</button></div>
+  </form>
+</dialog>
+<dialog id="library" aria-labelledby="libraryTitle">
+  <div class="body">
+    <div class="line heading"><h2 id="libraryTitle">Preset groups</h2><button id="newGroup">+ New group</button></div>
+    <div id="selectGroup">
+      <div class="line">
+        <select class="group-select" id="groups" aria-label="Preset group"></select>
+        <button id="renameGroup">Rename</button>
+      </div>
+      <div class="line minor">
+        <button class="plain" id="duplicate">Copy group</button>
+        <button class="plain danger" id="removeGroup">Delete group</button>
+      </div>
+      <div id="groupInfo"></div>
+    </div>
+    <form id="groupForm" class="pack" hidden>
+      <label><span id="groupPrompt">New group name</span>
+        <input id="groupName" maxlength="36" placeholder="e.g. Local radio" required autocomplete="off">
+      </label>
+      <div class="line form-actions"><button type="button" id="backGroup">Back</button><button class="main" id="confirmGroup">Create group</button></div>
+    </form>
+    <div id="channelSection">
+      <form id="channelForm" class="pack">
+        <div class="fields">
+          <label>Preset<input type="number" min="1" max="100000" required id="slot" inputmode="numeric" aria-label="Preset number"></label>
+          <label>Channel name<input id="presetName" maxlength="40" placeholder="Optional" autocomplete="off"></label>
+          <label>Frequency (MHz)<input id="mhz" placeholder="446.00625" inputmode="decimal" required autocomplete="off"></label>
+          <label>Mode<select id="modulation"><option>NFM</option><option>AM</option><option>WFM</option><option value="DAB">DAB / DAB+</option><option value="RF">RF (signal only)</option></select></label>
+        </div>
+        <div class="line form-actions">
+          <select id="copyTo" hidden aria-label="Copy this channel to another group"></select>
+          <button type="button" id="backChannel" hidden>Cancel edit</button>
+          <button id="storeChannel" class="main">Add channel</button>
+        </div>
+      </form>
+      <div class="line heading"><strong id="counter"></strong></div>
+      <div id="groupRows"></div>
+    </div>
+    <details class="transfer">
+      <summary>Import and export</summary>
+      <p>Back up all groups as JSON or use a CSV spreadsheet with Group, Preset, Name, MHz, Mode and Favourite columns. Preset is optional. Imports keep your originals.</p>
+      <div class="line">
+        <input id="presetFile" type="file" accept=".json,.csv" hidden>
+        <button id="loadFile">Import file</button><button id="downloadJson">Export JSON</button><button id="downloadCsv">Export CSV</button>
+      </div>
+    </details>
+  </div>
+  <div class="bottom">
+    <div id="notice" role="status"></div>
+    <div class="line"><button id="dismiss">Cancel</button><button id="useGroup" class="main">Save &amp; use</button></div>
+  </div>
+</dialog>
+<dialog id="advanced" class="controlDialog" aria-labelledby="advancedTitle">
+  <h2 id="advancedTitle">Advanced settings</h2>
+  <label>RF gain
+    <select id="gainMode">
+      <option value="auto">Automatic</option>
+      <option value="manual">Manual</option>
+    </select>
+  </label>
+  <label id="gainField" hidden>
+    <span class="row">Tuner gain <output id="gainValue" for="gainSlider"></output></span>
+    <input id="gainSlider" type="range" min="0" max="0" step="1" value="0">
+  </label>
+  <p id="gainLive" role="status"></p>
+  <p>Automatic protects AM and broadcast FM from overload and sets a steady gain for DAB. Manual sets a fixed gain across all channels. Lower it if strong signals distort, or raise it for weak signals.</p>
+  <p>Changes preview live. Save remembers this setting in this browser.</p>
+  <div id="recordMode">
+    <strong>Recording</strong>
+    <button id="remoteRecord" role="switch" aria-label="Record on the remote server" aria-checked="false" aria-describedby="recordHint">
+      <b>Local</b><i aria-hidden="true"></i><b>Remote</b>
+    </button>
+  </div>
+  <p id="recordHint"></p>
+  <p>Record saves a separate MP3 after 3 seconds of quiet and stays on for the next call. Mute only affects the speakers.</p>
+  <button id="openHomeTV" aria-haspopup="dialog">Home TV streaming · Xtream &amp; RTSP</button>
+  <div class="row"><button id="cancelGain">Cancel</button><button id="saveGain" class="main">Save</button></div>
+</dialog>
+<dialog id="homeTV" class="controlDialog" aria-labelledby="homeTVTitle">
+  <h2 id="homeTVTitle">Home TV streaming</h2>
+  <p id="homeTVStatus" role="status">Checking receiver…</p>
+  <div id="homeLogin" hidden>
+    <details id="homeAccount">
+      <summary>Smarters · Xtream Codes</summary>
+      <p class="homeHelp">Add a new profile named Easy SDR with these details.</p>
+      <p id="tvAccess" role="status"></p>
+      <label>Server URL<input readonly id="homeURL"></label>
+      <label>Username<input readonly id="homeUser" maxlength="48" autocomplete="off"></label>
+      <label>Password<input readonly id="homePass" type="password" autocomplete="new-password" maxlength="96"></label>
+      <div class="row">
+        <button id="revealHome">Show password</button>
+        <button id="editHome">Edit login</button>
+        <button id="saveHome" hidden>Save login</button>
+      </div>
+      <p id="homeEditInfo" hidden>Use at least 12 characters for the password. Letters, numbers and . _ ! ~ - are supported. Saving disconnects players and changes individual stream keys. The playlist URL stays the same.</p>
+      <span id="homeError" role="alert"></span>
+    </details>
+    <details id="homeRTSP" open>
+      <summary>RTSP streaming</summary>
+      <label class="checkHome"><input type="checkbox" id="rtspEnabled">Enable RTSP over TCP · port 8554</label>
+      <div id="rtspOptions" hidden>
+        <label>Network playlist URL<input readonly id="homePlaylist"></label>
+        <div class="row">
+          <button class="main" id="copyPlaylist">Copy playlist URL</button>
+          <button id="getPlaylist">Download M3U</button>
+        </div>
+        <div class="row"><button id="copyGuideURL">Copy guide URL</button></div>
+        <details>
+          <summary>Emby server access</summary>
+          <p class="homeHelp">The playlist and XMLTV guide are available to this PC and one trusted device. Clear the address for PC access only.</p>
+          <label>Emby server IP address<input id="embyIP" maxlength="15" inputmode="decimal" autocomplete="off"></label>
+          <div class="row"><button id="saveEmbyIP">Save address</button></div>
+          <div class="homeCopy" id="embyResult" role="status"></div>
+        </details>
+        <label class="checkHome"><input type="checkbox" id="privateLinks" checked>Include access keys in downloads and individual links</label>
+        <p class="homeHelp">Keep the files and channel links private. They allow playback on your home network.</p>
+        <label>Group<select id="rtspGroup"></select></label>
+        <label>Channel<select id="rtspChannel"></select></label>
+        <div class="row">
+          <button id="copyStation">Copy channel RTSP URL</button>
+        </div>
+        <div id="copyStatus" class="homeCopy" role="status"></div>
+        <input readonly id="stationFallback" aria-label="Channel URL" hidden>
+      </div>
+    </details>
+  </div>
+  <p>Watch channels on one Freeview frequency together, or share one radio station. The browser radio pauses while streaming.</p>
+  <p id="homeNote">Use only on trusted Wi-Fi or Ethernet. Streams and login details are unencrypted.</p>
+  <div class="row">
+    <button id="toggleHome" disabled>Enable streaming</button>
+    <button id="closeHome" class="main">Close</button>
+  </div>
+</dialog>
+<dialog id="finder" aria-labelledby="findTitle">
+  <h2 id="findTitle"></h2>
+  <p id="findHint"></p>
+  <div id="findBand">
+    <select id="findSource" aria-label="Search band"></select>
+    <label><input type="checkbox" id="repeatSearch">Repeat until stopped</label>
+    <progress id="findProgress" hidden></progress>
+  </div>
+  <div id="findStatus" role="status"></div>
+  <div id="findList"></div>
+  <footer><button id="findBack">Back</button><button id="runSearch">Search</button><button class="main" id="findApply"></button></footer>
+</dialog>

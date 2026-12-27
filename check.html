@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Connection test · Easy SDR</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f8fa;color:#16343a;font:16px/1.5 system-ui;margin:9vh auto;padding:0 14px;max-width:630px}
+main{background:white;padding:clamp(16px,5vw,34px);border-radius:22px;border:1px solid #c1d1d7;box-shadow:0 5px 0 #dbe5e9}
+small{font-weight:bold;letter-spacing:2px;color:#076759}h1{margin:6px 0 20px;font-size:28px}
+section{padding:14px 0;border-top:1px solid #dee6eb}p{margin:3px 0;color:#495c6e}
+.ok{color:#056658}.bad{color:#a63e15}nav{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:16px}
+button,a{cursor:pointer;font:inherit;color:#075d51;font-weight:600}button,.main{padding:11px 14px;border-radius:12px;border:1px solid #adc2c6;background:white}
+.main{background:#096555;color:white;text-decoration:none}button:disabled{opacity:.5}
+</style>
+<main><small>EASY SDR &nbsp; / &nbsp; TOUCH</small><h1>Connection test</h1>
+<section><b>Scanner</b><p class="ok">The scanner page is reachable.</p></section>
+<section><b>Saved presets</b><p id="store">Checking the preset folder…</p></section>
+<section><b>USB receiver</b><p id="radio">Waiting for radio data…</p></section>
+<nav><a class="main" href="/">Open scanner</a><button id="retry">Test again</button><a href="/demo">Try demo</a></nav>
+</main><script src="/check.js" data-stream="@@STREAM@@"></script></html>

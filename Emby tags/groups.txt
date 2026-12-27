@@ -1,0 +1,17 @@
+01.png  CEPT CB · FM
+02.png  ISS · Amateur downlinks
+03.png  UK Amateur radio
+04.png  UK Aviation
+05.png  UK Business radio · Simple UK
+06.png  UK CB · 27/81
+07.png  UK DAB Radio
+08.png  UK Emergency services · Distress
+09.png  UK FM Radio
+10.png  UK Freeview TV
+11.png  UK Land Search & Rescue
+12.png  UK Marine
+13.png  UK Military · Air guard
+14.png  UK PMR446
+15.png  UK PMSE · Event talkback
+16.png  UK PMSE · Wireless microphones
+17.png  US CB · AM

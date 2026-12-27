@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#122b32">
+<title>Easy SDR Scanner · Touch demo</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --shell:light-dark(#e8edee,#252c31);
+  --ink:light-dark(#18232e,#f0f5f7);
+  --edge:light-dark(#b9c5cb,#49555c);
+  --key:light-dark(#fdfefe,#353f47);
+  --sub:light-dark(#495a69,#b4c3cd);
+  --lit:light-dark(#acf7d2,#8ce9bf);
+  --glass:light-dark(#122b32,#091f25);
+  --glow:light-dark(#f5fffe,#e3f7fa);
+  --action:light-dark(#096052,#8ce9bf);
+  --on:light-dark(#fff,#06281e);
+  font:500 14px/1.25 "Segoe UI",system-ui,sans-serif;
+  color:var(--ink);
+  background:light-dark(#f7f9fa,#141a1e);
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {
+  margin:0;min-height:100svh;display:grid;justify-items:center;
+  padding:clamp(8px,2.2vw,24px);
+  background:radial-gradient(light-dark(#dfe6e9,#263035) .8px, transparent .9px) center/16px 16px;
+}
+.radio,dialog {
+  width:min(100%,820px);min-width:0;align-self:start;
+  background:linear-gradient(165deg,color-mix(in srgb,var(--shell),var(--key) 32%),var(--shell) 48%);
+  box-shadow:inset 0 1px 0 var(--key),0 4px 0 var(--edge),0 8px 15px #08112216;
+  border:1px solid var(--edge);border-radius:21px;padding:clamp(10px,2.6vw,20px);
+}
+.radio {container-type:inline-size;margin-top:clamp(0px,calc(50svh - 335px),20svh);margin-bottom:8px}
+.row,.volume,header,footer {display:flex;align-items:center;justify-content:space-between;gap:8px}
+header {margin:0 2px 13px;font-size:12px;letter-spacing:1.6px;font-weight:750}
+header span {font-size:11px;letter-spacing:.6px;font-weight:600;color:var(--sub)}
+header span::before {content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--action);margin:0 6px 1px 0}
+.screen {
+  background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--glass),var(--lit) 11%),var(--glass) 75%);
+  color:var(--glow);border-radius:12px;box-shadow:inset 0 2px 5px #0004,0 1px var(--key);
+  padding:16px 18px;display:grid;gap:11px;
+}
+.top {font-size:12px;letter-spacing:1px;font-weight:650;color:var(--lit)}
+#channel {margin:0;font-size:clamp(26px,6cqw,46px);font-weight:650;letter-spacing:-1px;line-height:1.1;font-variant-numeric:tabular-nums}
+#frequency {font:500 clamp(14px,3cqw,22px) Consolas,monospace;letter-spacing:-.4px}
+#meter {display:flex;gap:3px;align-items:end;height:17px}
+#meter i {width:5px;background:var(--lit);border-radius:1px;opacity:.22}
+#meter i.on {opacity:1}
+#caption {font-size:14px;color:var(--lit);text-align:right}
+.detail {min-height:1.3em}
+button {
+  font:600 14px "Segoe UI",system-ui,sans-serif;min-height:clamp(45px,6.5cqw,52px);min-width:0;
+  color:var(--ink);border-radius:12px;background:var(--key);border:1px solid var(--edge);
+  box-shadow:0 2px 0 var(--edge);padding:5px 3px;touch-action:manipulation;cursor:pointer;
+}
+button:hover {border-color:var(--action);filter:brightness(.97)}
+button:focus-visible,input:focus-visible {outline:3px solid light-dark(#1d73ca,#b5e9ff);outline-offset:2px}
+button:active {transform:translateY(1px);box-shadow:none}
+button.main,button[aria-pressed=true] {background:var(--action);color:var(--on);border-color:var(--action)}
+.keys,.actions {display:grid;gap:8px;margin-top:14px}
+.keys {grid-template-columns:repeat(4,minmax(0,1fr))}
+.keys button {font-size:clamp(17px,2.45cqw,19px);font-variant-numeric:tabular-nums;position:relative}
+.keys button[aria-pressed=true]::before {position:absolute;content:"";width:5px;height:5px;border-radius:50%;background:currentColor;left:9%;top:calc(50% - 2px)}
+.keys button.star::after {content:"★";position:absolute;right:8%;font-size:12px;top:calc(50% - 8px)}
+.actions {grid-template-columns:1.55fr 1fr 1fr}
+.actions button {font-size:clamp(16px,2.3cqw,18px)}
+footer {margin-top:15px;flex-wrap:wrap}
+footer button,dialog .row button {padding:6px 13px;font-size:14px}
+footer svg {vertical-align:-2px;margin-right:5px}
+.volume {font-size:13px;color:var(--sub);font-variant-numeric:tabular-nums;justify-content:start;flex:1 1 155px}
+.volume input {width:clamp(72px,21cqw,165px);min-height:36px;accent-color:var(--action);cursor:pointer}
+.volume output {min-width:35px}
+#waterfall {margin-top:15px;border-radius:12px;overflow:hidden;background:#081c32;color:#f0fbff}
+.strip {position:relative;padding-top:24px}
+canvas {display:block;width:100%;height:132px}
+.bands {position:absolute;inset:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+.bands button {
+  border-radius:0;box-shadow:none;background:linear-gradient(#07182b 0 24px,transparent 25px);
+  color:inherit;border:0;border-left:1px solid #ffffff14;font:600 12px Consolas,monospace;
+  padding:6px 0;display:flex;align-items:start;justify-content:center;
+}
+.bands button[aria-pressed=false]:hover {background:linear-gradient(#18445e 0 24px,#57e7f316 25px)}
+.bands button[aria-pressed=true] {
+  background:linear-gradient(#97f7dd 0 24px,#57e7f319 25px);color:#09282e;
+  box-shadow:inset 0 0 0 2px #97f7dd;outline-offset:-4px
+}
+dialog {margin:auto;width:min(440px,94vw);color:inherit}
+dialog::backdrop {background:#081c3266}
+dialog h2 {margin:0;font-size:22px}
+dialog p {color:var(--sub);margin:7px 0 16px}
+dialog .row {margin-top:18px}
+dialog .row button {flex:auto}
+dialog .keys button {min-height:45px}
+dialog button:disabled {opacity:.48;cursor:default}
+.sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@container (max-width:575px) {
+  .screen {padding:13px}
+  .keys button {min-height:clamp(50px,13cqw,65px)}
+  .volume {flex:1 1 100%;justify-content:space-between}
+  .volume input {flex:1}
+  footer button {flex:1 1 auto;padding:6px 7px}
+  #caption {font-size:12px}
+  #meter {gap:2px}
+  #meter i {width:4px}
+  canvas {height:73px}
+}
+@container (max-width:430px) {
+  .detail {display:block;position:relative}
+  #caption {display:block;text-align:left;margin-top:6px;min-height:15px}
+  .top,header {font-size:11px;letter-spacing:.6px}
+  header span {font-size:10px}
+  .actions button,footer button {font-size:14px}
+  #meter i {width:3px}
+  footer button {padding:5px 4px;font-size:13px}
+  .keys button.star::after {font-size:10px;top:3px;right:5px}
+}
+@media(max-width:600px) {
+  .radio {margin-top:clamp(0px,calc(50svh - 390px),10svh)}
+}
+.radio:has(#waterfall:not([hidden])) {margin-top:clamp(0px,calc(50svh - 408px),20svh)}
+@media(max-width:360px) {
+  footer svg {display:none}
+  footer button {font-size:12px}
+}
+</style>
+</head>
+<body>
+<main class="radio" aria-label="Easy SDR Scanner demo">
+  <header>EASY SDR &nbsp; / &nbsp; TOUCH <span>DEMO MODE</span></header>
+  <section class="screen" aria-label="Receiver display">
+    <div class="row top"><span id="bank">PMR446</span><span id="mode">HOLD</span></div>
+    <div class="row"><h1 id="channel">Channel 05</h1><div id="meter" role="meter" aria-label="Signal strength" aria-valuemin="0" aria-valuemax="11"></div></div>
+    <div class="row detail"><span id="frequency">446.056250 MHz</span><span id="caption"></span></div>
+  </section>
+  <div class="actions">
+    <button class="main" id="scan">Scan all</button>
+    <button id="hold">Hold</button>
+    <button id="skip">Skip</button>
+  </div>
+  <div class="keys" id="presets" role="group" aria-label="PMR446 channels"></div>
+  <section id="waterfall" aria-label="Simulated waterfall, newest signals at the top" hidden></section>
+  <footer>
+    <label class="volume">Volume <input type="range" id="volume" min="0" max="100" value="55"><output for="volume" id="level">55%</output></label>
+    <label class="volume" id="squelchControl" hidden title="Fully left opens the audio, including background hiss. Move right to ignore weaker signals.">Squelch <input type="range" id="squelch" min="5" max="50" value="8"><output for="squelch" id="threshold">8 dB</output></label>
+    <button id="mute" aria-pressed="false">Mute</button>
+    <button id="favourites" aria-haspopup="dialog">Favourites</button>
+    <button id="toggle" aria-controls="waterfall" aria-expanded="false">Waterfall</button>
+    <button id="openAdvanced" hidden aria-haspopup="dialog" aria-controls="advanced">Advanced settings</button>
+  </footer>
+  <div class="sr-only" role="status" id="announcement"></div>
+</main>
+<dialog id="editor" aria-labelledby="editor-title">
+  <h2 id="editor-title">Favourites</h2>
+  <p>Pick the channels you want to scan together.</p>
+  <div class="keys" id="choices" role="group" aria-label="Favourite channels"></div>
+  <div class="row">
+    <button id="cancel">Cancel</button>
+    <button id="save">Save</button>
+    <button class="main" id="scanFav">Scan favourites</button>
+  </div>
+</dialog>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const all = Array.from({length:16}, (_, i) => i+1);
+const pad = n => String(n).padStart(2, "0");
+const frequency = n => ((446006250+(n-1)*12500)/1000000).toFixed(6)+" MHz";
+const settingsKey = "easy-sdr-demo-v1";
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem(settingsKey)) || {}; } catch {}
+let selected = all.includes(saved.channel) ? saved.channel : 5;
+let favourites = all.filter(n => Array.isArray(saved.stars) && saved.stars.includes(n));
+let muted = saved.muted === true;
+const volume = byId("volume");
+if (Number.isFinite(saved.volume)) volume.value = saved.volume;
+function saveSettings() {
+  try {
+    localStorage.setItem(settingsKey, JSON.stringify({
+      channel:selected, stars:favourites, muted, volume:volume.valueAsNumber,
+      waterfall:!byId("waterfall").hidden
+    }));
+  } catch {} // The radio also works when browser storage is disabled.
+}
+
+// Each channel has its own activity clock. Scanning, audio and the waterfall
+// all sample the same timeline, even while the receiver is held elsewhere.
+const period = 24500;
+const offsets = [13400,4100,20100,11400,300,16200,22000,9400,23200,14500,7400,5500,18300,10000,2500,19500];
+const now = () => performance.now();
+function activity(n,t) {
+  const elapsed = t + offsets[n-1];
+  const phase = ((elapsed%period)+period)%period;
+  const round = Math.floor(elapsed/period);
+  const turn = phase<3900 ? 1 : phase>=5100 && phase<8700 ? 2 : 0;
+  return {phase,round,turn, strength:turn ? 7+((n*7+turn+round*3+50)%4) : 1};
+}
+const lines = [
+  n => ["Channel "+n+", radio check.", "Loud and clear. Over."],
+  n => ["Team "+n+", are you at the gate?", "Yes, just arriving now."],
+  n => ["Base to team "+n+". Ready to go?", "Ready when you are."],
+  n => ["Channel "+n+". Can you hear me?", "Yes, good signal here."],
+];
+function caption(n,event) {
+  return event.turn ? lines[(n+event.round+3)%lines.length](n)[event.turn-1] : "";
+}
+const synth = window.speechSynthesis;
+let voices = [], lastSpeech = "", enabled = false;
+function loadVoices() {
+  voices = (synth?.getVoices() || []).filter(v => v.localService && /^en/i.test(v.lang));
+  voices.sort((a,b)=>Number(b.lang==="en-GB")-Number(a.lang==="en-GB"));
+}
+loadVoices();
+synth?.addEventListener("voiceschanged",loadVoices);
+function silence() {
+  if (synth && (synth.speaking || synth.pending)) synth.cancel();
+  lastSpeech = "";
+}
+function speak(event,text) {
+  if (!enabled || muted || !volume.valueAsNumber || !voices.length || document.hidden) {
+    if (lastSpeech) silence();
+    return;
+  }
+  if (!text) {
+    // Allow the local voice to finish during the gap before a reply.
+    if(lastSpeech && !lastSpeech.startsWith(selected+"/")) silence();
+    return;
+  }
+  const id = [selected,event.round,event.turn].join("/");
+  if (id===lastSpeech) return;
+  silence();
+  lastSpeech = id;
+  // Avoid chopping off a sentence when tuning in at the end of a call.
+  const left = (event.turn===1 ? 3900 : 8700) - event.phase;
+  if (left<2100) return;
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.voice = voices[(event.turn-1)%voices.length];
+  utterance.lang = utterance.voice.lang;
+  utterance.volume = volume.valueAsNumber/100;
+  utterance.rate = Math.min(1.45,Math.max(1.12,3100/left));
+  synth.speak(utterance);
+}
+document.addEventListener("visibilitychange",()=>{ if(document.hidden) silence(); });
+window.addEventListener("pagehide",silence);
+
+const meter = byId("meter");
+for (let k=0;k<11;k++) {
+  const bar = document.createElement("i");
+  bar.style.height = (4+k*1.25)+"px";
+  meter.append(bar);
+}
+const keys = [];
+function addKey(parent,n,callback,prefix) {
+  const button = document.createElement("button");
+  button.textContent=pad(n);
+  button.dataset.channel=n;
+  button.title="Channel "+pad(n)+" · "+frequency(n);
+  button.setAttribute("aria-label",prefix+" channel "+pad(n));
+  button.onclick=()=>callback(n);
+  parent.append(button);
+  return button;
+}
+for(const n of all) keys.push(addKey(byId("presets"),n,tune,"Hold"));
+
+let scanning=false, onlyFavourites=false, nextCheck=0, waitUntil=0;
+let phase="HOLD", previousDisplay="", previousStatus="";
+const group=()=>onlyFavourites ? favourites : all;
+function updatePanel() {
+  byId("channel").textContent="Channel "+pad(selected);
+  byId("frequency").textContent=frequency(selected);
+  byId("bank").textContent=onlyFavourites ? "PMR446 · FAV" : "PMR446";
+  byId("mode").textContent=phase;
+  byId("scan").textContent=scanning ? "Stop scan" : onlyFavourites ? "Resume" : "Scan all";
+  for(const key of keys) {
+    const n=+key.dataset.channel;
+    key.setAttribute("aria-pressed",String(n===selected));
+    key.classList.toggle("star",favourites.includes(n));
+  }
+  if(!waterfall.hidden) arrange();
+  const status = phase==="SCANNING" ? phase : phase+" · Channel "+pad(selected);
+  if (status!==previousStatus) {
+    byId("announcement").textContent=status;
+    previousStatus=status;
+  }
+}
+function refresh() {
+  const t=now();
+  let signal=activity(selected,t);
+  if (!scanning) {
+    phase="HOLD";
+  } else if (signal.turn) {
+    phase="RECEIVING";
+    waitUntil=t+1800;
+  } else if (t<waitUntil) {
+    phase="WAITING";
+  } else {
+    phase="SCANNING";
+    if(t>=nextCheck) {
+      const list=group();
+      selected=list[(list.indexOf(selected)+1)%list.length];
+      signal=activity(selected,t);
+      nextCheck=t+260;
+      if(signal.turn) { phase="RECEIVING"; waitUntil=t+1800; }
+    }
+  }
+  const token=[selected,phase,onlyFavourites,favourites].join("/");
+  if (previousDisplay!==token) { previousDisplay=token; updatePanel(); }
+  const text=enabled ? caption(selected,signal) : "";
+  if (byId("caption").textContent!==text) byId("caption").textContent=text;
+  const strength=signal.strength + (signal.turn && Math.sin(t/105)>0 ? 1 : 0);
+  meter.setAttribute("aria-valuenow",strength);
+  Array.from(meter.children).forEach((bar,i)=>bar.classList.toggle("on",i<strength));
+  speak(signal,text);
+}
+function tune(n,keepGroup=false) {
+  enabled=true;
+  scanning=false;
+  if (!keepGroup) onlyFavourites=false;
+  selected=n;
+  refresh();
+  saveSettings();
+}
+function start(skip=false) {
+  enabled=true;
+  scanning=true;
+  waitUntil=0;
+  const list=group();
+  if (skip || !list.includes(selected)) selected=list[(list.indexOf(selected)+1)%list.length];
+  nextCheck=now()+260;
+  refresh();
+}
+byId("scan").onclick=()=>scanning ? tune(selected,true) : start();
+byId("hold").onclick=()=>tune(selected,true);
+byId("skip").onclick=()=>start(true);
+function updateVolume() {
+  byId("level").textContent=volume.value+"%";
+  byId("mute").textContent=muted ? "Unmute" : "Mute";
+  byId("mute").setAttribute("aria-pressed",String(muted));
+  if(muted || !volume.valueAsNumber) silence();
+  saveSettings();
+}
+volume.oninput=()=>{muted=false;updateVolume()};
+volume.onchange=()=>{silence();refresh()};
+volume.addEventListener("wheel",event=>{
+  if(!event.deltaY || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  const old=volume.value;
+  if(event.deltaY<0) volume.stepUp(); else volume.stepDown();
+  if(old!==volume.value) {volume.oninput();volume.onchange()}
+},{passive:false});
+byId("mute").onclick=()=>{muted=!muted;updateVolume();refresh()};
+
+const editor=byId("editor");
+let draft;
+const choices=all.map(n=>addKey(byId("choices"),n,number=>{
+  if(draft.has(number)) draft.delete(number); else draft.add(number);
+  showChoices();
+},"Favourite"));
+function showChoices() {
+  choices.forEach((b,i)=>b.setAttribute("aria-pressed",String(draft.has(i+1))));
+  byId("scanFav").disabled=!draft.size;
+}
+byId("favourites").onclick=()=>{
+  draft=new Set(favourites);
+  showChoices();
+  editor.showModal();
+};
+byId("cancel").onclick=()=>editor.close();
+function applyFavourites(scan) {
+  favourites=all.filter(n=>draft.has(n));
+  onlyFavourites=scan;
+  editor.close();
+  if(scan) start(); else refresh();
+  saveSettings();
+}
+byId("save").onclick=()=>applyFavourites(false);
+byId("scanFav").onclick=()=>applyFavourites(true);
+
+// Keep the offline simulation's trace on the tuned channel.
+const waterfall=byId("waterfall");
+let strips=[],lastRow=0,layout=0;
+function drawRow(strip,y,time) {
+  const {ctx,row,first,count}=strip;
+  const data=row.data;
+  for(let c=0;c<count;c++) {
+    const signal=activity(first+c,time);
+    const amplitude=signal.turn ? (signal.strength/10)*(.86+.14*Math.sin(time/70)) : 0;
+    for(let x=0;x<64;x++) {
+      const distance=(x-31.5)/14;
+      const a=amplitude*Math.exp(-distance*distance*1.6);
+      const value=a*(.68+.47*Math.random())+Math.random()*.135;
+      const j=(c*64+x)*4;
+      data[j]=6+Math.max(0,value-.56)*530;
+      data[j+1]=22+value*317;
+      data[j+2]=62+value*285-Math.max(0,value-.61)*595;
+      data[j+3]=255;
+    }
+  }
+  ctx.putImageData(row,0,y);
+}
+function paintWaterfall() {
+  if(waterfall.hidden || document.hidden) return;
+  const time=Math.floor(now()/100);
+  if(time===lastRow) return;
+  for(const strip of strips) {
+    const {canvas,ctx}=strip;
+    const rows=Math.min(canvas.height,time-lastRow);
+    if(rows<canvas.height) ctx.drawImage(canvas,0,rows);
+    for(let y=0;y<rows;y++) drawRow(strip,y,(time-y)*100);
+  }
+  lastRow=time;
+}
+function arrange() {
+  if(waterfall.hidden) return;
+  if(layout===selected) return;
+  layout=selected;
+  const canvas=document.createElement("canvas");
+  canvas.width=64;canvas.height=150;
+  const ctx=canvas.getContext("2d",{alpha:false});
+  strips=[{canvas,ctx,first:selected,count:1,row:ctx.createImageData(canvas.width,1)}];
+  waterfall.setAttribute("aria-label","Simulated waterfall for "+frequency(selected));
+  waterfall.replaceChildren(canvas);
+  lastRow=Math.floor(now()/100)-1;
+  paintWaterfall();
+}
+function showWaterfall(open) {
+  waterfall.hidden=!open;
+  byId("toggle").textContent=open ? "Hide waterfall" : "Waterfall";
+  byId("toggle").setAttribute("aria-expanded",String(open));
+  if(open) {arrange(); paintWaterfall();}
+}
+byId("toggle").onclick=()=>{
+  showWaterfall(waterfall.hidden);
+  saveSettings();
+  if(!waterfall.hidden) document.querySelector(".radio").scrollIntoView({block:"nearest"});
+};
+new ResizeObserver(arrange).observe(waterfall);
+showWaterfall(saved.waterfall===true);
+updateVolume();
+refresh();
+setInterval(()=>{refresh();paintWaterfall()},90);
+</script>
+</body>
+</html>

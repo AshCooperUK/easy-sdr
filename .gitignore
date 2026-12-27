@@ -1,0 +1,17 @@
+.runtime/
+__pycache__/
+*.log
+.scanner-data/
+.mac-helper/
+.env
+dist/
+Start Argon.cmd
+Stop Argon.cmd
+.env.*
+*.bscp
+*.mp3
+recordings/
+output/*
+!output/pdf/
+output/pdf/*
+!output/pdf/Easy SDR Quick Start.pdf

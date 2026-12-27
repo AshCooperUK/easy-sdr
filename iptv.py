@@ -1,0 +1,797 @@
+"""Local, read-only Xtream live service. Only the loopback helper can configure it."""
+import base64
+from collections import deque
+import contextlib
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import channel_icons
+import freeview
+import programme
+import radio_guide
+import rtsp
+from preset_store import validate_groups
+from receiver import capture
+
+PORT = 8790
+RTSP_PORT = 8554
+USER = 'easysdr'
+LIMIT = 6
+PRIVATE = [ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
+
+
+def address():
+    host = os.getenv('SCANNER_IPTV_IP')
+    try:
+        addresses = [host] if host else socket.gethostbyname_ex(socket.gethostname())[2]
+        for ip in addresses:
+            if any(ipaddress.IPv4Address(ip) in network for network in PRIVATE):
+                return ip
+    except (ValueError,OSError):
+        pass
+    return None
+
+
+def stable_id(parts):
+    # Independent of display order and programme title. Leave 1..65535 for TV SIDs.
+    raw = json.dumps(parts,separators=(',',':')).encode()
+    return 100000+int.from_bytes(hashlib.blake2s(raw,digest_size=4).digest(),'big')%2000000000
+
+
+class Catalogue:
+    def __init__(self, data):
+        self.data = data
+        self.tv = freeview.load_channels(data/'freeview.json')
+        self.categories = {}
+        self.items = {}
+        if self.tv:
+            self.categories['1'] = 'UK Freeview TV'
+        for c in self.tv:
+            self.items[c['sid']] = dict(c,category='1',mode='TV')
+        try:
+            groups = validate_groups(json.loads((data/'presets.json').read_text(encoding='utf8'))['groups'])
+        except (KeyError,TypeError,ValueError,OSError):
+            groups = []
+        for group in groups:
+            category = str(stable_id(group['name']))
+            for number,c in enumerate(group['channels'],1):
+                if not c or c['mode']=='RF' or (c['mode']=='DAB' and not c.get('sid')):
+                    continue
+                self.categories[category] = group['name']
+                key = stable_id([category,c['mode'],c['hz'],c.get('sid')])
+                # Preserve every stored Hz, even above 1000 MHz. The :g
+                # formatter defaults to six significant digits and rounds PMR.
+                mhz = f"{c['hz']//1000000}.{c['hz']%1000000:06d}".rstrip('0').rstrip('.')
+                name = c['name'] or f"{group['name']} CH {number:02} · {mhz} MHz"
+                item = dict(c,category=category,name=name,number=number)
+                item['logo'] = channel_icons.filename(item,group['name'])
+                self.items[key] = item
+
+        # Reserve broadcast logical channel numbers, including gaps. Preset
+        # channel 1 can exist in multiple groups, so give radio a separate range.
+        used = {c['number'] for c in self.tv if type(c.get('number')) is int and c['number']>0}
+        assigned = set()
+        next_tv,next_radio = 1,1001
+        for c in self.items.values():
+            number = c.get('number')
+            if c['mode']!='TV':
+                while next_radio in used or next_radio in assigned:
+                    next_radio += 1
+                number = next_radio
+                next_radio += 1
+            elif type(number) is not int or number<=0 or number in assigned:
+                while next_tv in used or next_tv in assigned:
+                    next_tv += 1
+                number = next_tv
+                next_tv += 1
+            assigned.add(number)
+            c['channel_number'] = number
+
+    def icon(self,c,host):
+        file = channel_icons.filename(c,self.categories[c['category']])
+        return f'http://{host}:{PORT}/icons/{file}' if host and file else ''
+
+    def streams(self, category, host=None):
+        return [dict(num=c['channel_number'],name=c['name'],stream_type='live',stream_id=key,
+                     stream_icon=self.icon(c,host),epg_channel_id=str(key),added='0',is_adult='0',
+                     category_id=c['category'],category_ids=[int(c['category'])],
+                     custom_sid='',tv_archive=0,direct_source='',tv_archive_duration=0)
+                for key,c in self.items.items()
+                if category in ('','0','-1',c['category'])]
+
+    def playlist(self,server,include_key=True,*,emby_radio=False):
+        lines = [f'#EXTM3U url-tvg="http://{server.host}:{PORT}/tv.xml"']
+        def clean(text):
+            return ' '.join(text.replace('"',"'").split())
+        # Optional M3U extensions. Never replace the channel's own tvg-logo.
+        badges = {}
+        for c in self.items.values():
+            category = c['category']
+            if category not in badges:
+                title = self.categories[category]
+                file = channel_icons.GROUPS.get(title) or channel_icons.filename(c,title)
+                if file and server.host:
+                    url = f'http://{server.host}:{PORT}/groups/{file}'
+                    badges[category] = f' tvg-group-logo="{url}" group-logo="{url}"'
+        for key,c in self.items.items():
+            group = clean(self.categories[c['category']])
+            badge = badges.get(c['category'],'')
+            name = clean(c['name'])
+            lcn = f' tvg-chno="{c["channel_number"]}"'
+            icon = self.icon(c,server.host)
+            if icon:
+                lcn += f' tvg-logo="{icon}"'
+            lines.append(f'#EXTINF:-1 tvg-id="{key}" tvg-name="{name}"{lcn} '
+                         f'tvg-group="{group}" group-title="{group}"{badge},{name}')
+            # Only the trusted Emby server gets the new radio inputs. Keep
+            # existing RTSP links, downloads and Freeview entries unchanged.
+            if emby_radio and include_key and c['mode']!='TV' and c.get('logo'):
+                token = server.token('radio:'+str(key))
+                lines.append(f'http://{server.host}:{PORT}/emby-radio/{token}/{key}.ts')
+                continue
+            lines.append('#EXTVLCOPT:rtsp-tcp')
+            url = f'rtsp://{server.host}:{RTSP_PORT}/live/{key}'
+            lines.append(url+('/'+server.token(str(key)) if include_key else ''))
+        return ('\n'.join(lines)+'\n').encode()
+
+    def epg(self, key):
+        listings = []
+        guide = freeview.Guide(self.tv,self.data/'freeview-guide.json')
+        now = time.time()
+        events = guide.snapshot(now).get(key)
+        details = guide.details
+        item = self.items.get(key)
+        if not events and item and item['mode']!='TV':
+            details = {}
+            events = []
+            for start,end,title,info in radio_guide.slots(radio_guide.load(self.data),item,now):
+                if end>now:
+                    events.append((start,end,title))
+                    details[key,start,title] = info
+                    if len(events)==2:
+                        break
+        for event in events or ():
+            if not event:
+                continue
+            start,end,title = event
+            stamp = lambda t: time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(t))
+            desc = details.get((key,start,title),{}).get('desc','')
+            listings.append(dict(id=str(start),epg_id=str(key),channel_id=str(key),lang='en',
+                title=base64.b64encode(title.encode()).decode(),description=base64.b64encode(desc.encode()).decode(),
+                start=stamp(start),end=stamp(end),start_timestamp=str(start),stop_timestamp=str(end),
+                stream_id=str(key),now_playing=int(start<=now<end),has_archive=0))
+        return dict(epg_listings=listings)
+
+    def xml(self,host=None):
+        root = ET.Element('tv')
+        for key,c in self.items.items():
+            node = ET.SubElement(root,'channel',id=str(key))
+            ET.SubElement(node,'display-name').text = c['name']
+            icon = self.icon(c,host)
+            if icon:
+                ET.SubElement(node,'icon',src=icon)
+        stamp = lambda t: time.strftime('%Y%m%d%H%M%S +0000',time.gmtime(t))
+        guide = freeview.Guide(self.tv,self.data/'freeview-guide.json')
+        artwork = programme.index(self.data)
+        base = f'http://{host}:{PORT}/art/' if host else ''
+        now = time.time()
+        schedule = guide.schedule(now)
+        for sid,events in schedule.items():
+            for event in events:
+                if event:
+                    start,end,title = event
+                    node = ET.SubElement(root,'programme',channel=str(sid),start=stamp(start),stop=stamp(end))
+                    ET.SubElement(node,'title',lang='en').text = title
+                    info = guide.details.get((sid,start,title),{})
+                    programme.describe(node,info,artwork.get(programme.query(title,info),{}),base)
+        # Cover a full day between playlist refreshes, including this partial
+        # hour. All radio metadata and artwork are local during guide export.
+        radio = radio_guide.load(self.data)
+        photos = radio_guide.artwork(self.data)
+        for key,item in self.items.items():
+            if item['mode']=='TV' or schedule.get(key):
+                continue
+            icon = self.icon(item,host)
+            for start,end,title,info in radio_guide.slots(radio,item,now):
+                node = ET.SubElement(root,'programme',channel=str(key),start=stamp(start),stop=stamp(end))
+                ET.SubElement(node,'title',lang='en').text = title
+                if info.get('subtitle'):
+                    ET.SubElement(node,'sub-title',lang='en').text = info['subtitle']
+                if info.get('desc'):
+                    ET.SubElement(node,'desc',lang='en').text = info['desc']
+                picture = photos.get(radio_guide.picture_name(info['image'])) if info.get('image') else None
+                if host and picture:
+                    ET.SubElement(node,'icon',src=f'http://{host}:{PORT}/radio-art/{picture}')
+                elif icon:
+                    ET.SubElement(node,'icon',src=icon)
+        return ET.tostring(root,encoding='utf-8',xml_declaration=True)
+
+
+class Busy(Exception):
+    pass
+
+
+def tune_key(item):
+    # DVB-T supplies the whole multiplex. Radio supplies one decoded service.
+    return (item['mode'],item['hz'],None if item['mode']=='TV' else item.get('sid'))
+
+
+def pcm(packet):
+    # A one-station plan in slot zero, 16 slots, 40 waterfall bytes per slot.
+    # Insert silence through squelch closures so the IPTV clock keeps running.
+    return packet[672:2272] if packet[16] and len(packet)>=2272 else bytes(1600)
+
+
+def source(item, data, stop, publish, report):
+    if item['mode']=='TV':
+        guide = freeview.Guide(freeview.load_channels(data/'freeview.json'),data/'freeview-guide.json')
+        with freeview.live_guide(guide,lambda _: None) as offer, freeview.live_blocks(item,stop,report,data) as blocks:
+            for clean in blocks:
+                publish(clean)
+                offer(clean)
+    else:
+        ch = (item['hz'],item['mode'])
+        if item['mode']=='DAB':
+            ch += (item['sid'],)
+        plan = (ch,)+(None,)*15
+        def audio(message):
+            publish(pcm(message[1]))
+            return not stop.is_set()
+        capture(audio,lambda:False,lambda:None if stop.is_set() else plan)
+
+
+class Hub:
+    """One exclusive capture, independent bounded buffers for each player."""
+    def __init__(self,radio,data):
+        self.radio,self.data = radio,data
+        self.lock = threading.Condition()
+        self.viewers = {}
+        self.key = None
+        self.stop = threading.Event()
+        self.closed = False
+        self.strength = None
+        self.browser_pipes = set()
+
+    def publish(self,block):
+        with self.lock:
+            for pipe in self.viewers:
+                if pipe.full():
+                    with contextlib.suppress(queue.Empty):
+                        pipe.get_nowait()
+                pipe.put_nowait(block)
+
+    def run(self,item,owner):
+        try:
+            with self.radio.exclusive(owner):
+                if not self.stop.is_set():
+                    source(item,self.data,self.stop,self.publish,lambda n:setattr(self,'strength',n))
+        except Exception as exc:
+            logging.warning('Home TV receiver: %s',exc)
+        finally:
+            with self.lock:
+                self.publish(None)
+                self.viewers.clear()
+                self.key = None
+                self.lock.notify_all()
+
+    @contextlib.contextmanager
+    def subscribe(self,item,browser=False):
+        key = tune_key(item)
+        pipe = queue.Queue(maxsize=48)
+        with self.lock:
+            # An old HTTP connection may take a moment to notice a channel change.
+            self.lock.wait_for(lambda:self.closed or self.key is None or
+                               (self.key==key and not self.stop.is_set()),timeout=2.5)
+            if self.closed or len(self.viewers)>=LIMIT or (self.key is not None and
+                    (self.stop.is_set() or self.key!=key)):
+                raise Busy()
+            if self.key is None and self.radio.tv_active:
+                raise Busy()
+            self.viewers[pipe] = item['name']
+            if browser:
+                self.browser_pipes.add(pipe)
+            if self.key is None:
+                self.strength = None
+                self.key = key
+                self.stop.clear()
+                threading.Thread(target=self.run,args=(item,'tv' if browser else 'iptv'),daemon=True).start()
+        try:
+            yield pipe
+        finally:
+            with self.lock:
+                self.browser_pipes.discard(pipe)
+                self.viewers.pop(pipe,None)
+                if not self.viewers:
+                    self.stop.set()
+                self.lock.notify_all()
+
+    @contextlib.contextmanager
+    def browser(self,item,stop,report):
+        try:
+            with self.subscribe(dict(item,mode='TV'),browser=True) as pipe:
+                def blocks():
+                    reported = False
+                    while not stop.is_set():
+                        try:
+                            block = pipe.get(timeout=.25)
+                        except queue.Empty:
+                            continue
+                        if block is None:
+                            raise RuntimeError('Freeview signal lost.')
+                        if not reported and self.strength is not None:
+                            report(self.strength)
+                            reported = True
+                        yield block
+                yield blocks()
+        except Busy:
+            raise RuntimeError('Another TV is using a different frequency.')
+
+    @contextlib.contextmanager
+    def exclusive(self):
+        with self.lock:
+            if not self.lock.wait_for(lambda:self.key is None,timeout=1.5):
+                raise RuntimeError('Stop streaming to your TVs before scanning.')
+        try:
+            with self.radio.exclusive('tv'):
+                yield
+        except Busy:
+            raise RuntimeError('Another TV is using the receiver.')
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self.stop.set()
+            self.publish(None)
+            self.lock.notify_all()
+            self.lock.wait_for(lambda:self.key is None,timeout=6)
+
+
+@contextlib.contextmanager
+def station_picture(item):
+    """Pass only bundled artwork to FFmpeg. The USB audio still owns stdin."""
+    name = item.get('logo')
+    image = channel_icons.FILES.get(name)
+    if not image or item['mode']=='TV':
+        yield None
+        return
+    # The Docker root filesystem is read-only. Use the mounted data directory.
+    with contextlib.ExitStack() as stack:
+        try:
+            directory = Path(__file__).resolve().parent/'.scanner-data'
+            directory.mkdir(exist_ok=True)
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(dir=directory))
+            path = Path(tmp)/name
+            path.write_bytes(image)
+        except OSError:
+            path = None  # Still provide audio when storage is unavailable.
+        yield path
+
+
+def command(item,picture=None):
+    exe = freeview.ffmpeg()
+    if item['mode']=='TV':
+        # Keep the browser's H.264/AAC settings, but use live transport packets.
+        args = freeview.command(exe,item['sid'])
+        args = args[:args.index('-movflags')]
+        args[args.index('-analyzeduration')+1] = '1300000'
+        args[args.index('-ss')+1] = '0'
+    else:
+        args = [exe,'-nostdin','-loglevel','error','-protocol_whitelist','pipe',
+                '-f','s16le','-ar','25000','-ac','1','-probesize','4096',
+                '-analyzeduration','0','-i','pipe:0']
+        if picture:
+            # Composite one frame, then repeat that frame in memory. Stop with
+            # the live audio and insert a keyframe each second for late joiners.
+            # Emby probes a run of frames on every attempt, including software
+            # fallback. At 10 fps the two probes can exhaust Edge's HLS timeout.
+            fps = 25
+            graph = ('[1:v]scale=640:324:force_original_aspect_ratio=decrease:'
+                     'force_divisible_by=2,setsar=1,format=rgba[logo];'
+                     f'color=c=0x10252e:s=960x540:r={fps}:d=0.1[bg];'
+                     '[bg][logo]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p,'
+                     f'loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB)[v]')
+            # New Emby TS URLs match Freeview's video-first stream layout.
+            # Existing clients can have cached "-map 0:0 -vn" for older URLs.
+            tracks = ['[v]','0:a:0'] if item.get('emby_radio') else ['0:a:0','[v]']
+            args += ['-protocol_whitelist','file','-framerate',str(fps),'-i',str(picture),
+                     '-filter_complex_threads','1','-filter_complex',graph,'-map',tracks[0],'-map',tracks[1],
+                     '-c:v','libx264','-preset','veryfast','-crf','18','-tune','zerolatency',
+                     '-profile:v','baseline','-threads:v','1','-g',str(fps),'-shortest']
+        args += ['-c:a','aac','-ar','48000','-ac','2','-b:a','128k']
+    return args+['-muxdelay','0','-muxpreload','0','-flush_packets','1','-f','mpegts','pipe:1']
+
+
+def stream(pipe,item,write):
+    options = dict(stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                   creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    with station_picture(item) as picture, subprocess.Popen(command(item,picture),**options) as process:
+        done = threading.Event()
+        last = time.monotonic()
+        def feed():
+            try:
+                while not done.is_set():
+                    block = pipe.get(timeout=10)
+                    if block is None:
+                        break
+                    process.stdin.write(block)
+                    if picture:
+                        process.stdin.flush()
+            except (OSError,queue.Empty):
+                pass
+            finally:
+                with contextlib.suppress(OSError):
+                    process.stdin.close()
+                process.kill()
+
+        def guard():
+            while not done.wait(.5):
+                if time.monotonic()-last>18:
+                    process.kill()
+                    break
+
+        writer = threading.Thread(target=feed,daemon=True)
+        writer.start()
+        threading.Thread(target=guard,daemon=True).start()
+        try:
+            while chunk:=process.stdout.read1(65536):
+                write(chunk)
+                last = time.monotonic()
+        finally:
+            done.set()
+            process.kill()
+            writer.join(timeout=.4)
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'EasySDR'
+    sys_version = ''
+
+    def log_message(self,*args):
+        pass  # Never log URLs containing credentials.
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(8)
+
+    def record(self,event):
+        # No request targets, headers, user agents, credentials or link keys.
+        self.server.note(self.client_address[0],event)
+
+    def reply(self,status,obj,mime='application/json'):
+        payload = obj if isinstance(obj,bytes) else json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header('Cache-Control','public, max-age=86400' if mime.startswith('image/') else 'no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Content-Type',mime)
+        self.send_header('Content-Length',str(len(payload)))
+        self.end_headers()
+        if self.command!='HEAD':
+            self.wfile.write(payload)
+
+    def serve_stream(self,item):
+        server = self.server
+        if self.command=='HEAD':
+            return self.reply(200,b'','video/mp2t')
+        try:
+            with server.hub.subscribe(item) as pipe:
+                started = False
+                def output(chunk):
+                    nonlocal started
+                    if not started:
+                        self.send_response(200)
+                        self.send_header('Content-Type','video/mp2t')
+                        self.send_header('Cache-Control','no-store')
+                        self.send_header('Connection','close')
+                        self.end_headers()
+                        started = True
+                    self.wfile.write(chunk)
+                stream(pipe,item,output)
+                if not started:
+                    self.reply(503,dict(error='No signal or tuner busy'))
+        except Busy:
+            self.reply(503,dict(error='Receiver in use'))
+        return
+
+    def handle_request(self):
+        server = self.server
+        if (self.headers.get('Host','') not in (server.host,server.host+':'+str(PORT))
+                or len(self.path)>4096):
+            self.record('Address rejected')
+            return self.reply(403,{})
+        url = urlsplit(self.path)
+        path = url.path.rstrip('/') or '/'
+        query = url.query
+        if self.command in ('GET','HEAD') and path.startswith(('/art/','/radio-art/')):
+            _,directory,name = path.split('/',2)
+            folder = 'radio-art' if directory=='radio-art' else 'programme-art'
+            if not programme.ART.fullmatch(name):
+                return self.reply(404,{})
+            try:
+                image = (server.hub.data/folder/name).read_bytes()
+            except OSError:
+                return self.reply(404,{})
+            return self.reply(200,image,'image/png' if name.endswith('.png') else 'image/jpeg')
+        if self.command in ('GET','HEAD') and path.startswith(('/icons/','/groups/')):
+            image = channel_icons.FILES.get(path.split('/',2)[2])
+            if not image:
+                return self.reply(404,{})
+            if path.startswith('/groups/') and self.client_address[0]==server.emby:
+                server.emby_group_request = int(time.time())
+            return self.reply(200,image,'image/png' if path.endswith('.png') else 'image/jpeg')
+        if self.command in ('GET','HEAD') and path=='/' and not query:
+            self.record('Server check')
+            return self.reply(200,b'Easy SDR','text/plain')
+        if self.command=='OPTIONS':
+            self.record('Connection check')
+            return self.reply(204,b'')
+        radio = re.fullmatch(r'/emby-radio/([a-f0-9]{32})/([0-9]{1,10})\.ts',path)
+        if radio:
+            token,key = radio.groups()
+            if (self.command not in ('GET','HEAD') or not server.rtsp_enabled
+                    or self.client_address[0]!=server.emby
+                    or not hmac.compare_digest(token,server.token('radio:'+key))):
+                return self.reply(403,{})
+            item = server.catalogue().items.get(int(key))
+            if not item or item['mode']=='TV':
+                return self.reply(404,{})
+            return self.serve_stream(dict(item,emby_radio=True))
+        params = {}
+        if self.command=='POST':
+            length = int(self.headers.get('Content-Length','0'))
+            if not 0<=length<=4096 or 'Transfer-Encoding' in self.headers:
+                return self.reply(400,{})
+            body = self.rfile.read(length).decode()
+            if body and self.headers.get_content_type()=='application/json':
+                obj = json.loads(body)
+                if not isinstance(obj,dict):
+                    raise ValueError()
+                params = {k:str(v) for k,v in obj.items() if type(v) in (str,int)}
+            else:
+                query += '&'+body
+        params.update((k,v[-1]) for k,v in parse_qs(query,max_num_fields=40).items())
+        user,password = params.get('username',''),params.get('password','')
+        parts = unquote(url.path).strip('/').split('/')
+        if path in ('/tv.m3u','/tv.xml'):
+            # Direct Emby links require a trusted source IP. Never trust forwarding headers.
+            if not server.rtsp_enabled or self.client_address[0] not in (server.host,server.emby):
+                return self.reply(403,{})
+            if path=='/tv.xml':
+                return self.reply(200,server.catalogue().xml(server.host),'application/xml; charset=utf-8')
+            emby = self.client_address[0]==server.emby
+            if emby:
+                server.emby_playlist_request = int(time.time())
+            return self.reply(200,server.catalogue().playlist(server,emby_radio=emby),
+                              'audio/x-mpegurl; charset=utf-8')
+        if parts[0]=='live':
+            parts = parts[1:]
+        if parts[0]=='playlist':
+            return self.reply(404,{})
+        live = len(parts)==3
+        if live:
+            user,password,file = parts
+        api = path in ('/player_api.php','/panel_api.php','/')
+        if user!=server.username or not hmac.compare_digest(password.encode(),server.password.encode()):
+            self.record(('Xtream' if api else 'HTTP')+(' · login rejected' if user or password else ' · no login sent'))
+            return self.reply(401,dict(user_info=dict(auth=0)))
+        if api:
+            listing = params.get('action') not in (None,'','get_user_info','user_info','auth')
+            self.record('Xtream · '+('list requested' if listing else 'login accepted'))
+        catalogue = Catalogue(server.hub.data)
+        if live:
+            key,_,suffix = file.partition('.')
+            item = catalogue.items.get(int(key)) if key.isdecimal() else None
+            if not item or suffix not in ('','ts'):
+                return self.reply(404,{})
+            return self.serve_stream(item)
+        if url.path=='/xmltv.php':
+            return self.reply(200,catalogue.xml(server.host),'application/xml; charset=utf-8')
+        if not api:
+            return self.reply(404,{})
+        action = params.get('action')
+        if not action or action in ('get_user_info','user_info','auth'):
+            now = int(time.time())
+            self.reply(200,dict(user_info=dict(username=server.username,password=password,auth=1,status='Active',
+                message='Easy SDR',exp_date=None,is_trial='0',active_cons=str(len(server.hub.viewers)),
+                created_at='0',max_connections=str(LIMIT),allowed_output_formats=['ts']),
+                server_info=dict(url=server.host,port=str(PORT),https_port='0',server_protocol='http',
+                rtmp_port='0',timezone='UTC',timestamp_now=now,
+                time_now=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(now)))))
+        elif action=='get_live_categories':
+            self.reply(200,[dict(category_id=k,category_name=name,parent_id=0)
+                            for k,name in catalogue.categories.items()])
+        elif action=='get_live_streams':
+            self.reply(200,catalogue.streams(params.get('category_id',''),server.host))
+        elif action in ('get_short_epg','get_simple_data_table'):
+            self.reply(200,catalogue.epg(int(params.get('stream_id','0'))))
+        else:
+            self.reply(200,[])  # No VOD or series.
+
+    def do_GET(self):
+        try:
+            self.handle_request()
+        except (ValueError,UnicodeError):
+            self.reply(400,{})
+        except OSError:
+            pass
+
+    do_OPTIONS = do_HEAD = do_POST = do_GET
+
+
+class Server(ThreadingHTTPServer):
+    emby = ''
+    emby_playlist_request = emby_group_request = 0
+
+    def __init__(self,*args,**kwargs):
+        self.recent = deque(maxlen=8)
+        super().__init__(*args,**kwargs)
+
+    def note(self,ip,event):
+        if ip!=self.host and not ipaddress.ip_address(ip).is_loopback:
+            self.recent.append(time.strftime('%H:%M:%S')+' · '+ip+' · '+event)
+
+    def verify_request(self,request,client_address):
+        allowed = ipaddress.ip_address(client_address[0]) in self.network
+        if not allowed:
+            self.note(client_address[0],'Outside home subnet')
+        elif not ipaddress.ip_address(client_address[0]).is_loopback:
+            self.note(client_address[0],'Connected')
+        return allowed
+
+
+def valid_login(username,password):
+    return (isinstance(username,str) and isinstance(password,str)
+            and re.fullmatch(r'[A-Za-z0-9_.-]{1,48}',username)
+            and re.fullmatch(r'[A-Za-z0-9_.!~-]{12,96}',password))
+
+
+class Sharing:
+    def __init__(self,radio,data):
+        self.radio,self.data = radio,data
+        self.path = data/'home-tv.json'
+        self.lock = threading.Lock()
+        self.server = None
+        self.error = ''
+        self.host = None
+        self.username = USER
+        self.password = ''
+        self.rtsp = None
+        self.rtsp_enabled = False
+        self.emby = ''
+        self.secret = secrets.token_hex(32)
+        if self.path.is_file():
+            try:
+                saved = json.loads(self.path.read_text(encoding='utf8'))
+                self.host,self.password = saved['host'],saved['password']
+                self.username = saved.get('username',USER)
+                self.rtsp_enabled = bool(saved.get('rtsp',False))
+                self.secret = saved.get('secret',self.secret)
+                self.emby = saved.get('emby','')
+                if saved['enabled']:
+                    self.start()
+            except (OSError,ValueError,KeyError,TypeError):
+                self.error = 'Check the home network address and restart sharing.'
+
+    def token(self,key):
+        return hmac.digest(self.secret.encode(),key.encode(),'sha256').hex()[:32]
+
+    def start(self):
+        if not self.host or self.host!=address() or not valid_login(self.username,self.password):
+            raise ValueError('Network changed')
+        bind = '0.0.0.0' if os.getenv('SCANNER_CONTAINER')=='1' else self.host
+        server = Server((bind,PORT),Handler)
+        server.username = self.username
+        server.emby = self.emby
+        server.host,server.password = self.host,self.password
+        server.network = ipaddress.ip_network(self.host+'/24',strict=False)
+        server.hub = Hub(self.radio,self.data)
+        server.token = self.token
+        server.catalogue = lambda: Catalogue(self.data)
+        server.rtsp_enabled = False
+        self.server = server
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        if self.rtsp_enabled:
+            try:
+                device = rtsp.Server((bind,RTSP_PORT),rtsp.Handler)
+            except OSError:
+                self.error = 'RTSP could not start. Check TCP port 8554.'
+                return
+            device.host,device.network = server.host,server.network
+            device.username,device.password = self.username,self.password
+            device.hub,device.catalogue = server.hub,server.catalogue
+            device.token,device.stream,device.busy = self.token,stream,Busy
+            self.rtsp = device
+            server.rtsp_enabled = True
+            threading.Thread(target=device.serve_forever,daemon=True).start()
+
+    def close(self):
+        if self.rtsp:
+            self.rtsp.shutdown()
+            self.rtsp.server_close()
+            self.rtsp = None
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server.hub.close()
+            self.server = None
+
+    def save(self,enabled):
+        self.data.mkdir(exist_ok=True,parents=True)
+        temp = self.path.with_suffix('.tmp')
+        with os.fdopen(os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600),'w') as file:
+            json.dump(dict(host=self.host,username=self.username,password=self.password,enabled=enabled,
+                           rtsp=self.rtsp_enabled,secret=self.secret,
+                           emby=self.emby),file)
+        temp.replace(self.path)
+
+    def change(self,action,username='',password=''):
+        with self.lock:
+            if action=='emby':
+                previous = self.emby
+                try:
+                    if not self.server or not isinstance(username,str):
+                        raise ValueError()
+                    if username and ipaddress.IPv4Address(username) not in self.server.network:
+                        raise ValueError()
+                    self.emby = username
+                    self.save(True)
+                    if previous!=username:
+                        self.server.emby_playlist_request = self.server.emby_group_request = 0
+                    self.server.emby = username
+                except (ValueError,OSError):
+                    self.emby = previous
+                    return dict(invalid=True,error='Enter an IPv4 address on this home network or clear it.')
+            if action=='login':
+                if not valid_login(username,password):
+                    return dict(invalid=True,error='Enter a valid username and a password of at least 12 characters.')
+                self.username,self.password = username,password
+            if action in ('download','downloadPrompt') and self.rtsp:
+                return dict(m3u=Catalogue(self.data).playlist(self.server,action=='download').decode())
+            if action=='links' and self.rtsp:
+                cat = Catalogue(self.data)
+                return dict(links=[[key,cat.categories[c['category']],c['name'],self.token(str(key))]
+                                   for key,c in cat.items.items()])
+            if action in ('rtspOn','rtspOff'):
+                self.rtsp_enabled = action=='rtspOn'
+            if action in ('enable','disable','reset','login','rtspOn','rtspOff'):
+                if action in ('reset','login','disable','rtspOff'):
+                    self.secret = secrets.token_hex(32)
+                self.close()
+                self.error = ''
+                try:
+                    self.host = address()
+                    if not self.password or action=='reset':
+                        self.password = ''.join(secrets.choice('abcdefghjkmnpqrstuvwxyz23456789') for _ in range(16))
+                    enabled = action!='disable'
+                    self.save(enabled)
+                    if enabled:
+                        self.start()
+                except (OSError,ValueError):
+                    self.error = 'Unable to save or start sharing. Check the LAN address, folder and port 8790.'
+            active = self.server
+            viewers = []
+            if active:
+                with active.hub.lock:
+                    viewers = [v for p,v in active.hub.viewers.items() if p not in active.hub.browser_pipes]
+            return dict(recent=list(active.recent) if active else [],emby=self.emby,
+                        embyPlaylistRequest=active.emby_playlist_request if active else 0,
+                        embyGroupRequest=active.emby_group_request if active else 0,
+                        enabled=bool(active),saved=action=='login',rtsp=bool(self.rtsp),host=self.host,rtspPort=RTSP_PORT,
+                        embySaved=action=='emby',url=f'http://{self.host}:{PORT}' if active else '',
+                        username=self.username,password=self.password if active else '',error=self.error,viewers=viewers)

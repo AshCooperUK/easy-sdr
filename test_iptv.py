@@ -1,0 +1,354 @@
+"""Local streaming tests without a dongle or a connection to a real TV."""
+import base64
+import contextlib
+import http.client
+import ipaddress
+import json
+import re
+from pathlib import Path
+import socket
+import subprocess
+import struct
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+from xml.etree import ElementTree
+
+import iptv
+import rtsp
+from preset_store import PresetStore
+
+
+class Streaming(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.data = Path(folder.name)
+        self.channel = dict(sid=11,hz=554000000,name='TV & Music',number=1)
+        (self.data/'freeview.json').write_text(json.dumps([self.channel]))
+        self.groups = [dict(name='Radio',channels=[
+            dict(mode='DAB',name='Test',hz=225648000,sid=43,star=False),
+            dict(mode='NFM',name='',hz=446006250,star=False),
+            dict(mode='RF',name='No audio',hz=380000000,star=False)])]
+        (self.data/'presets.json').write_text(json.dumps(dict(groups=self.groups)))
+        self.hub = iptv.Hub(Mock(tv_active=False),self.data)
+
+    def test_catalogue_and_private_links(self):
+        cat = iptv.Catalogue(self.data)
+        self.assertEqual(len(cat.items),3)
+        self.assertEqual(len(cat.streams('1')),1)
+        self.assertNotIn('No audio',str(cat.streams('')))
+        self.assertIn('Radio CH 02 · 446.00625 MHz',str(cat.streams('')))
+        self.assertEqual(ElementTree.fromstring(cat.xml()).findtext('channel/display-name'),'TV & Music')
+        self.groups[0]['channels'].reverse()
+        (self.data/'presets.json').write_text(json.dumps(dict(groups=self.groups)))
+        self.assertEqual(set(cat.items),set(iptv.Catalogue(self.data).items))
+        share = iptv.Sharing(self.hub.radio,self.data)
+        share.host = '192.168.1.10'
+        share.password = 'example-only-secret'
+        m3u = cat.playlist(share).decode()
+        self.assertEqual(m3u.count('#EXTINF'),3)
+        self.assertNotIn(share.password,m3u)
+        self.assertIn('rtsp://192.168.1.10:8554/live/11/'+share.token('11'),m3u)
+        self.assertNotIn(share.token('11'),cat.playlist(share,False).decode())
+        self.assertNotEqual(share.token('list'),share.token('11'))
+
+    def test_export_broadcast_numbers_in_both_formats(self):
+        tv = [self.channel,dict(self.channel,sid=17,number=231,name='BBC NEWS'),
+              dict(self.channel,sid=12,number=9,name='BBC FOUR')]
+        (self.data/'freeview.json').write_text(json.dumps(tv))
+        cat = iptv.Catalogue(self.data)
+        self.assertEqual([c['num'] for c in cat.streams('1')],[1,231,9])
+        self.assertEqual([c['num'] for c in cat.streams('')],[1,231,9,1001,1002])
+        share = iptv.Sharing(self.hub.radio,self.data)
+        self.assertIn('tvg-name="BBC NEWS" tvg-chno="231"',cat.playlist(share).decode())
+
+    def test_m3u_group_images_are_separate_and_follow_custom_presets(self):
+        logos = iptv.channel_icons
+        self.assertEqual(len(logos.GROUPS),17)
+        self.assertEqual(len(set(logos.GROUPS.values())),17)
+        for file in logos.GROUPS.values():
+            self.assertTrue(logos.FILES[file].startswith(b'\x89PNG'))
+        share = iptv.Sharing(self.hub.radio,self.data)
+        share.host = '192.168.1.10'
+        def entries():
+            cat = iptv.Catalogue(self.data)
+            return [dict(re.findall(r'([a-z-]+)="([^"]*)"',line))
+                    for line in cat.playlist(share,False).decode().splitlines()
+                    if line.startswith('#EXTINF')]
+        tv,first,second = entries()
+        self.assertTrue(tv['group-logo'].endswith('/groups/'+logos.GROUPS['UK Freeview TV']))
+        self.assertNotEqual(tv['group-logo'].split('/')[-1],tv['tvg-logo'].split('/')[-1])
+        self.assertEqual(first['tvg-group-logo'],second['group-logo'])
+        self.assertEqual(first['group-logo'],first['tvg-logo'].replace('/icons/','/groups/'))
+        self.groups[0]['name']='UK PMR446'
+        (self.data/'presets.json').write_text(json.dumps(dict(groups=self.groups)))
+        _,renamed,_ = entries()
+        self.assertTrue(renamed['group-logo'].endswith('/groups/'+logos.GROUPS['UK PMR446']))
+        self.assertEqual(renamed['tvg-group'],renamed['group-title'])
+
+    def test_single_capture_and_slow_viewer(self):
+        self.hub.radio.exclusive.return_value = contextlib.nullcontext()
+        item = dict(self.channel,mode='TV')
+        with patch('iptv.source',side_effect=lambda c,d,s,p,r:s.wait(6)) as source:
+            with self.hub.subscribe(item) as first, self.hub.subscribe(dict(item,sid=22)) as other:
+                for n in range(120):
+                    self.hub.publish(n)
+                    self.assertEqual(first.get(timeout=1),n)
+                self.assertEqual(other.qsize(),48)
+                self.assertNotEqual(iptv.tune_key(item),iptv.tune_key(dict(item,hz=602000000)))
+                self.assertNotEqual(iptv.tune_key(dict(item,mode='DAB')),
+                                    iptv.tune_key(dict(item,mode='DAB',sid=22)))
+            self.hub.close()
+            self.assertEqual(source.call_count,1)
+            self.assertFalse(self.hub.viewers)
+
+    def test_squelch_and_pcm(self):
+        frame = bytearray(16*42)
+        self.assertEqual(iptv.pcm(frame),bytes(1600))
+        frame[16] = 1
+        self.assertEqual(iptv.pcm(frame+b'1'*1600+b'metadata'),b'1'*1600)
+
+    def test_station_picture_in_audio_transport(self):
+        try:
+            exe = iptv.freeview.ffmpeg()
+        except ImportError:
+            self.skipTest('No FFmpeg')
+        cat = iptv.Catalogue(self.data)
+        item = next(c for c in cat.items.values() if c['mode']=='NFM')
+        with iptv.station_picture(item) as path:
+            self.assertTrue(path.is_file())
+            result = subprocess.run(iptv.command(item,path),input=bytes(100000),
+                                    capture_output=True,check=True,timeout=8)
+        self.assertFalse(path.exists())
+        args = [exe,'-hide_banner','-i','pipe:0','-map','0:v:0','-frames:v','1',
+                '-pix_fmt','gray','-f','rawvideo','pipe:1','-map','0:a:0','-f','null','-']
+        check = subprocess.run(args,input=result.stdout,capture_output=True,check=True,timeout=8)
+        self.assertRegex(check.stderr,rb'Stream #0:1(?:\[0x101\])?: Video: h264[^\n]*25 fps')
+        self.assertEqual(len(check.stdout),960*540)
+        self.assertGreater(max(check.stdout)-min(check.stdout),100)
+        # Emby keeps this explicit mapping for previously audio-only stations.
+        audio = subprocess.run([exe,'-loglevel','error','-i','pipe:0','-map','0:0',
+                                '-vn','-sn','-c:a','pcm_s16le','-f','s16le','pipe:1'],
+                               input=result.stdout,capture_output=True,check=True,timeout=8)
+        self.assertGreater(len(audio.stdout),48000*2*2)
+        with iptv.station_picture(cat.items[11]) as picture:
+            self.assertIsNone(picture)
+
+    def test_rtp_framing(self):
+        result = bytearray()
+        packets = rtsp.Packets(2,result.extend)
+        ts = (bytes([71])+bytes(187))*9
+        packets.write(ts[:77])
+        packets.write(ts[77:])
+        actual = bytearray()
+        while result:
+            marker,channel,length,version,pt = struct.unpack('!BBHBB',result[:6])
+            self.assertEqual((marker,channel,version,pt),(36,2,128,33))
+            self.assertEqual((length-12)%188,0)
+            actual.extend(result[16:4+length])
+            del result[:4+length]
+        self.assertEqual(bytes(actual),ts)
+
+    def listener(self,cls,handler):
+        server = cls(('127.0.0.1',0),handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        server.host = '127.0.0.1'
+        server.network = ipaddress.ip_network('127.0.0.0/24')
+        server.hub = self.hub
+        server.username = 'viewer'
+        server.password = 'test-example!'
+        server.rtsp_enabled = True
+        server.catalogue = lambda:iptv.Catalogue(self.data)
+        server.token = iptv.Sharing(self.hub.radio,self.data).token
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        return server
+
+    def test_xtream_and_m3u_do_not_tune(self):
+        server = self.listener(iptv.Server,iptv.Handler)
+        self.assertFalse(server.verify_request(None,('192.168.0.1',4321)))
+        def get(path):
+            h = http.client.HTTPConnection(*server.server_address,timeout=2)
+            h.request('GET',path,headers={'Host':server.host})
+            with h.getresponse() as reply:
+                return reply.status,reply.read()
+        path = '/player_api.php?username=viewer&password='
+        self.assertEqual(get(path+'bad')[0],401)
+        self.assertEqual(json.loads(get(path+'test-example%21')[1])['user_info']['auth'],1)
+        for filename in ('channels.m3u','prompt.m3u'):
+            self.assertEqual(get('/playlist/'+server.token('list')+'/'+filename)[0],404)
+        status,m3u = get('/tv.m3u')
+        self.assertEqual(status,200)
+        self.assertTrue(m3u.startswith(b'#EXTM3U url-tvg="http://127.0.0.1:8790/tv.xml"'))
+        self.assertIn(b'tvg-id="11" tvg-name="TV & Music" tvg-chno="1"',m3u)
+        self.assertIn('Radio CH 02 · 446.00625 MHz',m3u.decode())
+        rows = ElementTree.fromstring(get('/tv.xml')[1]).findall('channel')
+        self.assertEqual(len(rows),3)
+        self.assertEqual(rows[0].get('id'),'11')
+        stream_list = json.loads(get(path+'test-example%21&action=get_live_streams')[1])
+        for row,entry in zip(rows,stream_list):
+            icon = row.find('icon').get('src')
+            self.assertIn(f'tvg-logo="{icon}"'.encode(),m3u)
+            self.assertEqual(entry['stream_icon'],icon)
+            self.assertTrue(get('/icons/'+icon.split('/')[-1])[1].startswith(b'\x89PNG'))
+        self.assertEqual(get('/icons/index.json')[0],404)
+        self.assertEqual(get('/icons/../presets.json')[0],404)
+        badge = '/groups/'+iptv.channel_icons.GROUPS['UK Freeview TV']
+        self.assertIn(('group-logo="http://127.0.0.1:8790'+badge+'"').encode(),m3u)
+        self.assertEqual(get(badge),(200,iptv.channel_icons.FILES[badge[8:]]))
+        self.assertEqual(get('/groups/../home-tv.json')[0],404)
+        self.assertEqual(server.emby_group_request,0)
+        art = self.data/'programme-art'
+        art.mkdir()
+        poster = '1'*64+'.jpg'
+        (art/poster).write_bytes(b'\xff\xd8\xffx')
+        self.assertEqual(get('/art/'+poster),(200,b'\xff\xd8\xffx'))
+        self.assertEqual(get('/radio-art/'+poster)[0],404)
+        radio_art = self.data/'radio-art'
+        radio_art.mkdir()
+        (radio_art/poster).write_bytes(b'\xff\xd8\xffy')
+        self.assertEqual(get('/radio-art/'+poster),(200,b'\xff\xd8\xffy'))
+        for invalid in ('index.json','../presets.json','2'*64+'.png'):
+            self.assertEqual(get('/art/'+invalid)[0],404)
+            self.assertEqual(get('/radio-art/'+invalid)[0],404)
+        # Simulate a powered-off save with the same host and streaming instance.
+        store = PresetStore(self.data/'presets.json')
+        store.path.write_text(json.dumps(dict(groups=self.groups,revision=1)))
+        self.groups[0]['channels'].append(dict(name='New & live',mode='WFM',hz=101100000))
+        store.transaction(dict(action='save',revision=1,groups=self.groups))
+        self.assertIn(b'New & live',get('/tv.m3u')[1])
+        guide = ElementTree.fromstring(get('/tv.xml')[1])
+        self.assertEqual(guide.findall('channel')[-1].findtext('display-name'),'New & live')
+        self.assertFalse(guide.findall("programme[@channel='11']"))
+        self.assertEqual(guide.findall('programme')[-1].findtext('title'),'New & live')
+        self.groups[0]['channels'].pop()
+        store.transaction(dict(action='save',revision=2,groups=self.groups))
+        self.assertEqual(get('/tv.m3u')[1],m3u)
+        self.assertEqual(len(ElementTree.fromstring(get('/tv.xml')[1]).findall('channel')),3)
+        server.host = '127.0.0.2'
+        self.assertEqual(get('/tv.m3u')[0],403)
+        self.assertEqual(get('/tv.xml')[0],403)
+        server.emby = '127.0.0.1'
+        self.assertEqual(get('/tv.m3u')[0],200)
+        self.assertGreater(server.emby_playlist_request,0)
+        self.assertEqual(get(badge)[0],200)
+        self.assertGreater(server.emby_group_request,0)
+        self.assertEqual(get('/tv.xml')[0],200)
+        server.rtsp_enabled = False
+        self.assertEqual(get('/tv.m3u')[0],403)
+        self.assertFalse(self.hub.viewers)
+
+    def test_hourly_radio_guide_with_utc_rollover_and_real_listings(self):
+        cat = iptv.Catalogue(self.data)
+        dab,pmr = list(cat.items)[1:]
+        with patch('time.time',return_value=1704153599):
+            root = ElementTree.fromstring(cat.xml('localhost'))
+            self.assertEqual(len(root.findall('programme')),50)
+            for key in (dab,pmr):
+                slots = root.findall(f"programme[@channel='{key}']")
+                self.assertEqual(len(slots),25)
+                self.assertEqual(slots[0].get('start'),'20240101230000 +0000')
+                self.assertEqual(slots[0].get('stop'),'20240102000000 +0000')
+                self.assertEqual(slots[0].get('stop'),slots[1].get('start'))
+                self.assertEqual(slots[0].findtext('title'),cat.items[key]['name'])
+                self.assertEqual(slots[0].find('icon').get('src'),cat.icon(cat.items[key],'localhost'))
+                current,following = cat.epg(key)['epg_listings']
+                self.assertEqual([current['now_playing'],following['now_playing']],[1,0])
+                self.assertEqual(base64.b64decode(current['title']).decode(),cat.items[key]['name'])
+                self.assertEqual(current['stop_timestamp'],following['start_timestamp'])
+            real = {dab:[[1704153500,1704153900,'Actual programme']]}
+            with patch('freeview.Guide.schedule',return_value=real):
+                slots = ElementTree.fromstring(cat.xml()).findall(f"programme[@channel='{dab}']")
+                self.assertEqual([s.findtext('title') for s in slots],['Actual programme'])
+            self.assertFalse(cat.epg(11)['epg_listings'])
+            self.assertFalse(cat.epg(9999999)['epg_listings'])
+
+    def test_emby_only_radio_transport_and_access_checks(self):
+        server = self.listener(iptv.Server,iptv.Handler)
+        def request(path,method='GET'):
+            conn = http.client.HTTPConnection(*server.server_address,timeout=4)
+            conn.request(method,path,headers={'Host':server.host})
+            with conn.getresponse() as response:
+                return response.status,response.read()
+        original = request('/tv.m3u')[1]
+        self.assertNotIn(b'/emby-radio/',original)
+        server.emby = '127.0.0.1'
+        m3u = request('/tv.m3u')[1]
+        self.assertEqual(m3u.count(b'/emby-radio/'),2)
+        self.assertEqual(original.splitlines()[:4],m3u.splitlines()[:4])
+        self.assertEqual(server.catalogue().playlist(server),original)
+        self.assertEqual([x for x in original.splitlines() if x.startswith(b'#EXTINF')],
+                         [x for x in m3u.splitlines() if x.startswith(b'#EXTINF')])
+        cat = server.catalogue()
+        key = str(next(k for k,c in cat.items.items() if c['mode']=='NFM'))
+        token = server.token('radio:'+key)
+        path = f'/emby-radio/{token}/{key}.ts'
+        self.assertIn(('http://127.0.0.1:8790'+path).encode(),m3u)
+        self.assertEqual(request(path,'HEAD')[0],200)
+        self.assertEqual(request(path.replace(token,server.token(key)))[0],403)
+        self.assertEqual(request(path.replace(key+'.ts','11.ts'))[0],403)
+        self.assertEqual(request('/emby-radio/'+server.token('radio:11')+'/11.ts')[0],404)
+        self.assertEqual(request(path,'POST')[0],403)
+        server.emby = '127.0.0.2'
+        self.assertEqual(request(path)[0],403)
+        server.emby = '127.0.0.1'
+        server.rtsp_enabled = False
+        self.assertEqual(request(path)[0],403)
+        self.assertFalse(self.hub.viewers)
+
+    def test_emby_can_copy_video_and_audio_without_encoding(self):
+        server = self.listener(iptv.Server,iptv.Handler)
+        server.emby = '127.0.0.1'
+        self.hub.radio.exclusive.return_value = contextlib.nullcontext()
+        cat = server.catalogue()
+        key = str(next(k for k,c in cat.items.items() if c['mode']=='NFM'))
+        def samples(item,data,stop,publish,report):
+            while not stop.wait(.008):
+                publish(bytes(1600))
+        exe = iptv.freeview.ffmpeg()
+        with patch('iptv.source',side_effect=samples),patch('iptv.PORT',server.server_port):
+            playlist = cat.playlist(server,emby_radio=True).decode().splitlines()
+            url = next(line for line in playlist if line.endswith('/'+key+'.ts'))
+            result = subprocess.run([exe,'-hide_banner','-analyzeduration','3000000',
+                    '-i',url,'-t','1',
+                    '-map','0:0','-map','0:1','-c','copy','-f','mpegts','pipe:1'],
+                    capture_output=True,timeout=10,check=True)
+        self.assertRegex(result.stderr,rb'Stream #0:0\[0x100\]: Video: h264[^\n]*progressive')
+        self.assertRegex(result.stderr,rb'Stream #0:1\[0x101\]: Audio: aac[^\n]*48000 Hz')
+        self.assertIn(b'#0:0 -> #0:0 (copy)',result.stderr)
+        self.assertIn(b'#0:1 -> #0:1 (copy)',result.stderr)
+        self.assertGreater(len(result.stdout),188*10)
+        self.hub.close()
+
+    def test_xtream_login_formats_and_no_network_player(self):
+        server = self.listener(iptv.Server,iptv.Handler)
+        def request(path,body=None,content='application/x-www-form-urlencoded'):
+            conn = http.client.HTTPConnection(*server.server_address,timeout=2)
+            conn.request('GET' if body is None else 'POST',path,body,
+                         headers={'Host':server.host,'Content-Type':content})
+            with conn.getresponse() as response:
+                return response.status,response.read()
+        login = 'username=viewer&password=test-example%21'
+        self.assertEqual(request('/'),(200,b'Easy SDR'))
+        self.assertEqual(request('/watch/login',login)[0],404)
+        self.assertEqual(request('/watch.js')[0],401)
+        for path,body,mime in [
+                ('/player_api.php/?'+login,None,'text/plain'),
+                ('/panel_api.php?action=get_user_info',login,'application/x-www-form-urlencoded'),
+                ('/player_api.php',json.dumps(dict(username='viewer',password='test-example!')),'application/json')]:
+            status,payload = request(path,body,mime)
+            self.assertEqual(status,200)
+            info = json.loads(payload)['user_info']
+            self.assertEqual((info['auth'],info['status']),(1,'Active'))
+        self.assertEqual(request('/player_api.php','{"username":"viewer"}','application/json')[0],401)
+        self.assertFalse(self.hub.viewers)
+
+    def test_rtsp_explicit_auth_or_matching_key(self):
+        server = self.listener(rtsp.Server,rtsp.Handler)
+        for suffix,code in [('',401),('/'+server.token('22'),401),('/'+server.token('11'),200)]:
+            with socket.create_connection(server.server_address,timeout=2) as client:
+                client.sendall(('DESCRIBE rtsp://127.0.0.1/live/11'+suffix+' RTSP/1.0\r\nCSeq: 1\r\n\r\n').encode())
+                self.assertTrue(client.recv(512).startswith(f'RTSP/1.0 {code}'.encode()))
+        self.assertFalse(self.hub.viewers)
