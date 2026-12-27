@@ -4,12 +4,15 @@
 !scanner.py
 !iptv.py
 !programme.py
+!freeview_art.py
 !radio_guide.py
 !recording.py
 !remote_recording.py
 !recording.js
 !channel_icons.py
 !channel-icons.zip
+!DejaVuSans-Bold.ttf
+!DejaVu-LICENSE.txt
 !Emby tags/groups.txt
 !Emby tags/??.png
 !rtsp.py

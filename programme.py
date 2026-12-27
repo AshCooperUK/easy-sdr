@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
 
 import freeview
+import freeview_art
 
 DAY = 86400
 ART = re.compile(r'[0-9a-f]{64}\.(?:jpg|png)')
@@ -19,6 +20,8 @@ HOSTS = {'api.tvmaze.com','static.tvmaze.com','en.wikipedia.org',
          'upload.wikimedia.org','thumb.wikimedia.org'}
 _next_wiki = 0
 _retry = {}
+# Retry old negative lookups once when film identification improves.
+FILM_MATCH_VERSION = 2
 
 
 def allowed(url):
@@ -40,7 +43,7 @@ def fetch(url):
     if urlsplit(url).hostname=='en.wikipedia.org':
         # A film may need several disambiguation requests. Pace those as well.
         time.sleep(max(0,_next_wiki-time.monotonic()))
-        _next_wiki = time.monotonic()+1.25
+        _next_wiki = time.monotonic()+3.5
     request = Request(url,headers={'User-Agent':'EasySDR-Guide/1.0 (home Freeview TV guide)'})
     with build_opener(Redirects).open(request,timeout=6) as response:
         payload = response.read(1_500_001)
@@ -80,6 +83,7 @@ def query(title,info):
     if not title or title.casefold().startswith(('this is bbc','teleshopping','programmes start')):
         return ''
     if info.get('year') and not info.get('episode'):
+        title = title.removesuffix(' ('+str(info['year'])+')')
         return 'film:'+str(info['year'])+':'+title
     if info.get('genre')=='Movie / Drama' and not info.get('episode'):
         return 'film::'+title
@@ -93,6 +97,22 @@ def query(title,info):
             title = series
     if re.fullmatch(r'Big Fat Quiz of the Year \d{4}',title,re.I):
         title = 'The Big Fat Quiz'
+    # Use the parent show's art for venue, season and omnibus variants.
+    # Keep unrelated shows such as ITV Racing: The Opening Show distinct.
+    if re.fullmatch(r'ITV Racing(?:: Live from .+| Live(?:: .+)?)',title,re.I):
+        title = 'ITV Racing'
+    elif re.fullmatch(r"(?:The Best of )?World's Strongest Man(?: 20\d\d)?",title,re.I):
+        title = "World's Strongest Man"
+    elif re.fullmatch(r'Final Score: The Reaction',title,re.I):
+        title = 'Final Score'
+    elif re.fullmatch(r'(EastEnders|Hollyoaks) Omnibus',title):
+        title = title.removesuffix(' Omnibus')
+    elif re.fullmatch(r'(Gogglebox|Top of the Pops) 20\d\d',title):
+        title = title[:-5]
+    elif re.fullmatch(r'TOTP: (?:19|20)\d\d',title):
+        title = 'Top of the Pops'
+    elif title in ('BBC News and Weather','BBC News including Sport'):
+        title = 'BBC News'
     return 'tv:'+title
 
 
@@ -117,11 +137,31 @@ def show(title):
                 summary=' '.join(text.split())[:1200],genres=genres)
 
 
+def film_page_matches(page,title,year):
+    """Check the article itself, since a year-specific URL may redirect."""
+    if page.get('type')=='disambiguation':
+        return False
+    name = page.get('title') or ''
+    suffix = re.search(r' \((?:((?:19|20)\d\d) )?film\)$',name,re.I)
+    if normal(name[:suffix.start()] if suffix else name)!=normal(title):
+        return False
+    desc = page.get('description') or ''
+    # Many valid summaries say only "Film directed by ...". Use the
+    # disambiguating year or the introductory "is a 1996 ... film" instead.
+    lead = re.search(r'\b(?:is|was) an? ((?:19|20)\d\d) [^.!?]{0,100}?\bfilm\b',
+                     (page.get('extract') or '')[:300],re.I)
+    film_desc = re.search(r'\bfilm\b',desc,re.I)
+    if not (suffix or film_desc or lead):
+        return False
+    date = film_desc and re.search(r'\b((?:19|20)\d\d)\b',desc)
+    released = (suffix and suffix[1]) or (date and date[1]) or (lead and lead[1])
+    return bool(released and (not year or abs(int(released)-int(year))<=1))
+
+
 def film(title,year):
     # A year can differ between a festival premiere and the UK release.
-    for suffix in ('',' (film)',f' ({year} film)' if year else None):
-        if suffix is None:
-            break
+    suffixes = [f' ({year} film)'] if year else []
+    for suffix in suffixes+['',' (film)']:
         slug = quote((title+suffix).replace(' ','_'),safe='()')
         try:
             page = json.loads(fetch('https://en.wikipedia.org/api/rest_v1/page/summary/'+slug))
@@ -129,11 +169,7 @@ def film(title,year):
             if e.code!=404:
                 raise
             continue
-        desc = page.get('description') or ''
-        page_title = re.sub(r' \((?:\d{4} )?film\)$','',page.get('title',''))
-        date = re.search(r'\b((?:19|20)\d\d)\b',desc)
-        if (normal(page_title)==normal(title) and re.search(r'\bfilm\b',desc,re.I)
-                and date and (not year or abs(int(date[1])-int(year))<=1)):
+        if film_page_matches(page,title,year):
             return dict(source='https://en.wikipedia.org/wiki/'+slug,
                         image=(page.get('thumbnail') or {}).get('source'),genres=['Movie'])
     return {}
@@ -145,6 +181,19 @@ def atomic(path,content):
     temp.replace(path)
 
 
+def save_poster(folder,payload):
+    if payload.startswith(b'\xff\xd8\xff'):
+        suffix = '.jpg'
+    elif payload.startswith(b'\x89PNG\r\n\x1a\n'):
+        suffix = '.png'
+    else:
+        raise ValueError('Invalid poster')
+    name = hashlib.sha256(payload).hexdigest()+suffix
+    if not (folder/name).is_file():
+        atomic(folder/name,payload)
+    return name
+
+
 def lookup(key,folder):
     if key.startswith('film:'):
         _,year,title = key.split(':',2)
@@ -153,17 +202,7 @@ def lookup(key,folder):
         match = show(key[3:])
     image = match.pop('image',None)
     if image:
-        payload = fetch(image)
-        if payload.startswith(b'\xff\xd8\xff'):
-            suffix = '.jpg'
-        elif payload.startswith(b'\x89PNG\r\n\x1a\n'):
-            suffix = '.png'
-        else:
-            raise ValueError('Invalid poster')
-        name = hashlib.sha256(payload).hexdigest()+suffix
-        if not (folder/name).is_file():
-            atomic(folder/name,payload)
-        match['poster'] = name
+        match['poster'] = save_poster(folder,fetch(image))
     return match
 
 
@@ -173,6 +212,82 @@ def index(data):
         return {k:v for k,v in obj.items() if isinstance(v,dict)} if isinstance(obj,dict) else {}
     except (ValueError,OSError):
         return {}
+
+
+def airing(sid,start,title):
+    # An event cover (e.g. two teams) must not leak to another episode.
+    return f'air:{sid}:{start}:{title}'
+
+
+def metadata(cache,sid,start,title,info):
+    primary = cache.get(query(title,info),{})
+    if primary.get('poster'):
+        return primary
+    poster = cache.get(airing(sid,start,title),{}).get('poster')
+    return dict(primary,poster=poster) if poster else primary
+
+
+def fill_gaps(data,stop,busy,limit=40):
+    """Fill only empty XMLTV pictures. Runs serially with the main artwork worker."""
+    paused = lambda: stop.is_set() or busy()
+    if paused() or _retry.get('covers',0)>time.monotonic():
+        return False
+    now = int(time.time())
+    folder = data/'programme-art'
+    folder.mkdir(parents=True,exist_ok=True)
+    cache = index(data)
+    channels = freeview.load_channels(data/'freeview.json')
+    names = {c['sid']:c['name'] for c in channels}
+    guide = freeview.Guide(channels,data/'freeview-guide.json')
+    pending = []
+    for sid,events in guide.schedule(now).items():
+        for start,end,text in events:
+            info = guide.details.get((sid,start,text),{})
+            if cache.get(query(text,info),{}).get('poster'):
+                continue
+            key = airing(sid,start,text)
+            old = cache.get(key,{})
+            poster = old.get('poster')
+            if poster and ART.fullmatch(poster) and (folder/poster).is_file():
+                continue
+            if not poster and old.get('expires',0)>now:
+                continue
+            pending.append((start,sid,text,end,key))
+    if not pending or paused():
+        return False
+    rows = freeview_art.schedule(folder,channels,paused)
+    groups = {}
+    for start,sid,text,end,key in sorted(pending):
+        url = freeview_art.match(rows,names[sid],start,text)
+        if url:
+            groups.setdefault(url,[]).append((key,end))
+    known = {v['cover']:v['poster'] for v in cache.values() if v.get('cover') and v.get('poster')}
+    for url,slots in groups.items():
+        if paused() or limit<=0:
+            return True
+        poster = known.get(url,'')
+        if not (ART.fullmatch(poster) and (folder/poster).is_file()):
+            limit -= 1
+            try:
+                poster = save_poster(folder,freeview_art.image(url,paused))
+            except InterruptedError:
+                return True
+            except HTTPError as error:
+                if error.code==429 or error.code>=500:
+                    for key,end in slots:
+                        cache[key] = dict(expires=now+3600)
+                    atomic(folder/'index.json',json.dumps(cache).encode())
+                    raise
+                poster = ''
+            except ValueError:
+                poster = ''
+        for key,end in slots:
+            cache[key] = (dict(poster=poster,cover=url,expires=end+DAY) if poster
+                          else dict(expires=now+6*3600))
+        atomic(folder/'index.json',json.dumps(cache).encode())
+        if url not in known and stop.wait(.65):
+            return True
+    return False
 
 
 def describe(node,info,match,base):
@@ -231,6 +346,15 @@ def wanted(data):
     return sorted(priority,key=priority.get)
 
 
+def due(key,record,now):
+    if record.get('expires',0)<=now:
+        return True
+    poster = record.get('poster')
+    if poster:
+        return False
+    return key.startswith('film:') and record.get('film_match')!=FILM_MATCH_VERSION
+
+
 def refresh(data,stop,limit=250,busy=lambda:False):
     if busy():
         return True
@@ -247,8 +371,10 @@ def refresh(data,stop,limit=250,busy=lambda:False):
         if busy():
             return True
         record = cache.get(key,{})
-        if record.get('expires',0)>now and (not record.get('poster') or
-                (ART.fullmatch(record['poster']) and (folder/record['poster']).is_file())):
+        poster = record.get('poster')
+        if poster and not (ART.fullmatch(poster) and (folder/poster).is_file()):
+            record = {k:v for k,v in record.items() if k not in ('poster','expires')}
+        if not due(key,record,now):
             continue
         if stop.is_set() or limit<=0 or time.monotonic()>=deadline:
             break
@@ -258,7 +384,7 @@ def refresh(data,stop,limit=250,busy=lambda:False):
         limit -= 1
         try:
             match = lookup(key,folder)
-            if match or not record:
+            if match.get('poster') or (match and not record.get('poster')):
                 record = match
             record['expires'] = int(now)+(30*DAY if record.get('poster') else 2*DAY)
         except (OSError,HTTPException,ValueError,KeyError,TypeError,AttributeError) as error:
@@ -269,12 +395,16 @@ def refresh(data,stop,limit=250,busy=lambda:False):
                 _retry[provider] = time.monotonic()+pause
                 # Avoid starving the queue if the same title repeatedly fails.
                 cache[key] = dict(record,expires=int(time.time())+max(pause,1800))
+                if provider=='film':
+                    cache[key]['film_match'] = FILM_MATCH_VERSION
                 changed = True
                 continue
             record['expires'] = int(now)+3600
             if isinstance(error,OSError) and not isinstance(error,HTTPError):
                 _retry[provider] = time.monotonic()+120
                 break
+        if provider=='film':
+            record['film_match'] = FILM_MATCH_VERSION
         cache[key] = record
         changed = True
         if record.get('poster') or limit%10==0:
@@ -292,8 +422,8 @@ def refresh(data,stop,limit=250,busy=lambda:False):
     for file in folder.iterdir():
         if ART.fullmatch(file.name) and file.name not in referenced and file.stat().st_mtime<now-2*DAY:
             file.unlink()
-    return any(cache.get(k,{}).get('expires',0)<=now and
-               _retry.get(k.split(':',1)[0],0)<=time.monotonic() for k in keys)
+    return any(_retry.get(k.split(':',1)[0],0)<=time.monotonic() and
+               due(k,cache.get(k,{}),now) for k in keys)
 
 
 def worker(data,stop,busy=lambda:False):
@@ -305,3 +435,16 @@ def worker(data,stop,busy=lambda:False):
         except Exception as error:
             logging.info('Postponing guide artwork update: %s',type(error).__name__)
             delay = 300
+        try:
+            if fill_gaps(data,stop,busy):
+                delay = 10
+        except Exception as error:
+            # A failed secondary provider must not slow down the primary.
+            pause = 900
+            if isinstance(error,HTTPError) and error.headers:
+                retry = error.headers.get('Retry-After','')
+                if retry.isdecimal():
+                    pause = max(pause,int(retry))
+            if not isinstance(error,InterruptedError):
+                logging.info('Postponing Freeview covers: %s',type(error).__name__)
+                _retry['covers'] = time.monotonic()+pause

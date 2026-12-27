@@ -69,9 +69,19 @@ case "$os" in
         "$tool" venv --python 3.12 .mac-helper/env || fail "Unable to prepare Python for the Mac helper."
       fi
       "$tool" pip install --python .mac-helper/env/bin/python --only-binary :all: -r requirements.txt || fail "Could not install the receiver software. Check your internet connection."
-      "$tool" pip install --python .mac-helper/env/bin/python --only-binary :all: sdrnative==0.1.0 imageio-ffmpeg==0.8.2 || printf '%s\n' 'Freeview needs a supported Mac and TV dependencies. Radio will still start.'
-      if [ ! -x ./datv-worker ] && xcode-select -p >/dev/null 2>&1; then
-        .mac-helper/env/bin/python build_datv.py || printf '%s\n' 'Amateur TV build unavailable. Other modes will still start.'
+      # FFmpeg also handles MP3 recordings and the radio picture in IPTV.
+      # A missing Freeview USB wheel must not disable either feature.
+      "$tool" pip install --python .mac-helper/env/bin/python --only-binary :all: imageio-ffmpeg==0.8.2 || printf '%s\n' 'Install FFmpeg to enable recording and streaming.'
+      "$tool" pip install --python .mac-helper/env/bin/python --only-binary :all: sdrnative==0.1.0 || printf '%s\n' 'Freeview needs a supported Mac and TV dependencies. Radio will still start.'
+      if xcode-select -p >/dev/null 2>&1; then
+        if [ ! -x ./dab-worker ] || [ build_dab.py -nt ./dab-worker ] || [ dab_worker.cpp -nt ./dab-worker ] || [ welle-2.7.tar.gz -nt ./dab-worker ]; then
+          .mac-helper/env/bin/python build_dab.py || printf '%s\n' 'DAB build unavailable. Other modes will still start.'
+        fi
+        if [ ! -x ./datv-worker ] || [ build_datv.py -nt ./datv-worker ] || [ leansdr-84c59e1.tar.gz -nt ./datv-worker ]; then
+          .mac-helper/env/bin/python build_datv.py || printf '%s\n' 'Amateur TV build unavailable. Other modes will still start.'
+        fi
+      elif [ ! -x ./dab-worker ] || [ ! -x ./datv-worker ]; then
+        printf '%s\n' 'For DAB and amateur TV, install the Xcode Command Line Tools and restart the helper.'
       fi
       SCANNER_IPTV_IP=${SCANNER_IPTV_IP:-$(ipconfig getifaddr "$(route -n get default | awk '/interface:/{print $2}')" 2>/dev/null || true)}
       export SCANNER_IPTV_IP

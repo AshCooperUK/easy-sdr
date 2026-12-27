@@ -1,7 +1,8 @@
 """Local, read-only Xtream live service. Only the loopback helper can configure it."""
 import base64
-from collections import deque
+from collections import Counter, deque
 import contextlib
+from functools import lru_cache
 import hashlib
 import hmac
 import ipaddress
@@ -60,6 +61,8 @@ class Catalogue:
         self.tv = freeview.load_channels(data/'freeview.json')
         self.categories = {}
         self.items = {}
+        self.badges = {}
+        self.group_files = {}
         if self.tv:
             self.categories['1'] = 'UK Freeview TV'
         for c in self.tv:
@@ -75,13 +78,7 @@ class Catalogue:
                     continue
                 self.categories[category] = group['name']
                 key = stable_id([category,c['mode'],c['hz'],c.get('sid')])
-                # Preserve every stored Hz, even above 1000 MHz. The :g
-                # formatter defaults to six significant digits and rounds PMR.
-                mhz = f"{c['hz']//1000000}.{c['hz']%1000000:06d}".rstrip('0').rstrip('.')
-                name = c['name'] or f"{group['name']} CH {number:02} · {mhz} MHz"
-                item = dict(c,category=category,name=name,number=number)
-                item['logo'] = channel_icons.filename(item,group['name'])
-                self.items[key] = item
+                self.items[key] = dict(c,category=category,number=number)
 
         # Reserve broadcast logical channel numbers, including gaps. Preset
         # channel 1 can exist in multiple groups, so give radio a separate range.
@@ -102,10 +99,42 @@ class Catalogue:
                 next_tv += 1
             assigned.add(number)
             c['channel_number'] = number
+            logo = channel_icons.station_logo(c)
+            if not logo:
+                title = self.categories[c['category']]
+                # Use the same exact integer-Hz conversion in badges and titles.
+                mhz = f"{c['hz']//1000000}.{c['hz']%1000000:06d}".rstrip('0').rstrip('.')
+                label = c['name']
+                slot = number if c['mode']=='TV' else c['number']
+                if not label:
+                    c['name'] = f'{title} CH {slot:02} · {mhz} MHz'
+                if label in (f'{mhz} MHz',f'{mhz} FM'):
+                    label = ''
+                badge = channel_icons.Badge(title,slot,label,mhz+' MHz',c['mode'])
+                logo = badge.filename
+                c['badge'] = badge
+                self.badges[logo] = badge
+            c['logo'] = logo
+
+        counts = Counter(c['category'] for c in self.items.values())
+        for category,title in self.categories.items():
+            file = channel_icons.GROUPS.get(title)
+            if not file:
+                badge = channel_icons.Badge(title,counts[category])
+                file = badge.filename
+                self.badges[file] = badge
+            self.group_files[category] = file
 
     def icon(self,c,host):
-        file = channel_icons.filename(c,self.categories[c['category']])
-        return f'http://{host}:{PORT}/icons/{file}' if host and file else ''
+        return f'http://{host}:{PORT}/icons/{c["logo"]}' if host else ''
+
+    def group_icon(self,category,host):
+        return f'http://{host}:{PORT}/groups/{self.group_files[category]}' if host else ''
+
+    def live_categories(self,host):
+        return [dict(category_id=k,category_name=name,parent_id=0,
+                     category_icon=self.group_icon(k,host),icon=self.group_icon(k,host))
+                for k,name in self.categories.items()]
 
     def streams(self, category, host=None):
         return [dict(num=c['channel_number'],name=c['name'],stream_type='live',stream_id=key,
@@ -115,20 +144,16 @@ class Catalogue:
                 for key,c in self.items.items()
                 if category in ('','0','-1',c['category'])]
 
-    def playlist(self,server,include_key=True,*,emby_radio=False):
+    def playlist(self,server,include_key=True,*,emby=False):
         lines = [f'#EXTM3U url-tvg="http://{server.host}:{PORT}/tv.xml"']
         def clean(text):
             return ' '.join(text.replace('"',"'").split())
         # Optional M3U extensions. Never replace the channel's own tvg-logo.
         badges = {}
-        for c in self.items.values():
-            category = c['category']
-            if category not in badges:
-                title = self.categories[category]
-                file = channel_icons.GROUPS.get(title) or channel_icons.filename(c,title)
-                if file and server.host:
-                    url = f'http://{server.host}:{PORT}/groups/{file}'
-                    badges[category] = f' tvg-group-logo="{url}" group-logo="{url}"'
+        for category in self.categories:
+            url = self.group_icon(category,server.host)
+            if url:
+                badges[category] = f' tvg-group-logo="{url}" group-logo="{url}"'
         for key,c in self.items.items():
             group = clean(self.categories[c['category']])
             badge = badges.get(c['category'],'')
@@ -139,11 +164,12 @@ class Catalogue:
                 lcn += f' tvg-logo="{icon}"'
             lines.append(f'#EXTINF:-1 tvg-id="{key}" tvg-name="{name}"{lcn} '
                          f'tvg-group="{group}" group-title="{group}"{badge},{name}')
-            # Only the trusted Emby server gets the new radio inputs. Keep
-            # existing RTSP links, downloads and Freeview entries unchanged.
-            if emby_radio and include_key and c['mode']!='TV' and c.get('logo'):
-                token = server.token('radio:'+str(key))
-                lines.append(f'http://{server.host}:{PORT}/emby-radio/{token}/{key}.ts')
+            # Emby can open HTTP transport streams directly. Retain the
+            # original RTSP addresses for VLC, downloads and existing clients.
+            if emby and include_key and (c['mode']=='TV' or c.get('logo')):
+                kind = 'tv' if c['mode']=='TV' else 'radio'
+                token = server.token(kind+':'+str(key))
+                lines.append(f'http://{server.host}:{PORT}/emby-{kind}/{token}/{key}.ts')
                 continue
             lines.append('#EXTVLCOPT:rtsp-tcp')
             url = f'rtsp://{server.host}:{RTSP_PORT}/live/{key}'
@@ -199,7 +225,7 @@ class Catalogue:
                     node = ET.SubElement(root,'programme',channel=str(sid),start=stamp(start),stop=stamp(end))
                     ET.SubElement(node,'title',lang='en').text = title
                     info = guide.details.get((sid,start,title),{})
-                    programme.describe(node,info,artwork.get(programme.query(title,info),{}),base)
+                    programme.describe(node,info,programme.metadata(artwork,sid,start,title,info),base)
         # Cover a full day between playlist refreshes, including this partial
         # hour. All radio metadata and artwork are local during guide export.
         radio = radio_guide.load(self.data)
@@ -221,6 +247,31 @@ class Catalogue:
                 elif icon:
                     ET.SubElement(node,'icon',src=icon)
         return ET.tostring(root,encoding='utf-8',xml_declaration=True)
+
+
+@lru_cache(maxsize=2)
+def _badge_index(data,revision):
+    # The revision invalidates the lookup on a save or rescan. Don't parse
+    # a whole library for every thumbnail in a client's batch of requests.
+    return Catalogue(data).badges
+
+
+def artwork(data,folder,file):
+    if file in channel_icons.FILES:
+        return channel_icons.FILES[file]
+    if not re.fullmatch(r'[0-9a-f]{24}\.png',file):
+        return None
+    def revision(path):
+        try:
+            stat = path.stat()
+            return stat.st_ino,stat.st_mtime_ns,stat.st_size
+        except FileNotFoundError:
+            return None
+    version = (revision(data/'presets.json'),revision(data/'freeview.json'))
+    badge = _badge_index(data,version).get(file)
+    if badge and folder==('icons' if badge.mode else 'groups'):
+        return channel_icons.render(badge)
+    return None
 
 
 class Busy(Exception):
@@ -366,8 +417,11 @@ class Hub:
 def station_picture(item):
     """Pass only bundled artwork to FFmpeg. The USB audio still owns stdin."""
     name = item.get('logo')
-    image = channel_icons.FILES.get(name)
-    if not image or item['mode']=='TV':
+    if item['mode']=='TV':
+        yield None
+        return
+    image = channel_icons.render(item['badge']) if item.get('badge') else channel_icons.FILES.get(name)
+    if not image:
         yield None
         return
     # The Docker root filesystem is read-only. Use the mounted data directory.
@@ -391,6 +445,20 @@ def command(item,picture=None):
         args = args[:args.index('-movflags')]
         args[args.index('-analyzeduration')+1] = '1300000'
         args[args.index('-ss')+1] = '0'
+        if item.get('emby_tv'):
+            # Emby's H.264 reader rejects the anamorphic 64:45 pixel aspect
+            # on BBC SD. Preserve the broadcast display ratio with square
+            # pixels. Pad narrower material rather than stretching it.
+            args[args.index('-vf')+1] = (
+                "yadif=mode=send_frame,scale='min(1024,2*round(288*dar))':"
+                "'min(576,2*round(512/dar))',setsar=1,"
+                "pad=1024:576:(ow-iw)/2:(oh-ih)/2,format=yuv420p")
+            args[args.index('-level:v')+1] = '3.1'
+            # Keep three-second HLS cuts on exact one-second IDRs even on
+            # scene changes. Each cut can be decoded without the previous one.
+            args += ['-sc_threshold','0','-flags:v','+cgop',
+                     '-x264-params','repeat-headers=1:aud=1',
+                     '-maxrate:v','4500k','-bufsize:v','4500k']
     else:
         args = [exe,'-nostdin','-loglevel','error','-protocol_whitelist','pipe',
                 '-f','s16le','-ar','25000','-ac','1','-probesize','4096',
@@ -529,7 +597,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404,{})
             return self.reply(200,image,'image/png' if name.endswith('.png') else 'image/jpeg')
         if self.command in ('GET','HEAD') and path.startswith(('/icons/','/groups/')):
-            image = channel_icons.FILES.get(path.split('/',2)[2])
+            _,folder,file = path.split('/',2)
+            image = artwork(server.hub.data,folder,file)
             if not image:
                 return self.reply(404,{})
             if path.startswith('/groups/') and self.client_address[0]==server.emby:
@@ -541,17 +610,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.command=='OPTIONS':
             self.record('Connection check')
             return self.reply(204,b'')
-        radio = re.fullmatch(r'/emby-radio/([a-f0-9]{32})/([0-9]{1,10})\.ts',path)
-        if radio:
-            token,key = radio.groups()
+        emby_stream = re.fullmatch(r'/emby-(radio|tv)/([a-f0-9]{32})/([0-9]{1,10})\.ts',path)
+        if emby_stream:
+            kind,token,key = emby_stream.groups()
             if (self.command not in ('GET','HEAD') or not server.rtsp_enabled
                     or self.client_address[0]!=server.emby
-                    or not hmac.compare_digest(token,server.token('radio:'+key))):
+                    or not hmac.compare_digest(token,server.token(kind+':'+key))):
                 return self.reply(403,{})
             item = server.catalogue().items.get(int(key))
-            if not item or item['mode']=='TV':
+            if not item or (item['mode']=='TV')!=(kind=='tv'):
                 return self.reply(404,{})
-            return self.serve_stream(dict(item,emby_radio=True))
+            return self.serve_stream(dict(item,emby_radio=kind=='radio',emby_tv=kind=='tv'))
         params = {}
         if self.command=='POST':
             length = int(self.headers.get('Content-Length','0'))
@@ -577,7 +646,7 @@ class Handler(BaseHTTPRequestHandler):
             emby = self.client_address[0]==server.emby
             if emby:
                 server.emby_playlist_request = int(time.time())
-            return self.reply(200,server.catalogue().playlist(server,emby_radio=emby),
+            return self.reply(200,server.catalogue().playlist(server,emby=emby),
                               'audio/x-mpegurl; charset=utf-8')
         if parts[0]=='live':
             parts = parts[1:]
@@ -614,8 +683,7 @@ class Handler(BaseHTTPRequestHandler):
                 rtmp_port='0',timezone='UTC',timestamp_now=now,
                 time_now=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(now)))))
         elif action=='get_live_categories':
-            self.reply(200,[dict(category_id=k,category_name=name,parent_id=0)
-                            for k,name in catalogue.categories.items()])
+            self.reply(200,catalogue.live_categories(server.host))
         elif action=='get_live_streams':
             self.reply(200,catalogue.streams(params.get('category_id',''),server.host))
         elif action in ('get_short_epg','get_simple_data_table'):

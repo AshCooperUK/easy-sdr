@@ -1,4 +1,5 @@
 numpy==2.5.5
+pillow==13.0.0
 pyrtlsdr==0.5.2
 pyrtlsdrlib==0.0.7
 websockets==16.1.1

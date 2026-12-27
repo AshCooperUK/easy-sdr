@@ -7,8 +7,8 @@ OUT=ROOT/'dist'
 GUIDE=ROOT/'output/pdf/Easy SDR Quick Start.pdf'
 BASE=[
     'iptv.py','rtsp.py','test_iptv.py',
-    'channel_icons.py','channel-icons.zip',
-    'programme.py','test_programme.py',
+    'channel_icons.py','channel-icons.zip','DejaVuSans-Bold.ttf','DejaVu-LICENSE.txt',
+    'programme.py','freeview_art.py','test_programme.py',
     'radio_guide.py','test_radio_guide.py',
     'recording.py','recording.js','test_recording.py','test_recording.js',
     'remote_recording.py','test_remote_recording.py',
