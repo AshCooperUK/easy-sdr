@@ -32,7 +32,7 @@ class Streaming(unittest.TestCase):
             dict(mode='NFM',name='',hz=446006250,star=False),
             dict(mode='RF',name='No audio',hz=380000000,star=False)])]
         (self.data/'presets.json').write_text(json.dumps(dict(groups=self.groups)))
-        self.hub = iptv.Hub(Mock(tv_active=False),self.data)
+        self.hub = iptv.Hub(Mock(tv_active=False),self.data,count=lambda:1)
 
     def test_catalogue_and_private_links(self):
         cat = iptv.Catalogue(self.data)
@@ -176,7 +176,8 @@ class Streaming(unittest.TestCase):
         with patch('iptv.source',side_effect=lambda c,d,s,p,r:s.wait(6)) as source:
             with self.hub.subscribe(item) as first, self.hub.subscribe(dict(item,sid=22)) as other:
                 for n in range(120):
-                    self.hub.publish(n)
+                    with self.hub.lock:
+                        self.hub.feeds[0].publish(n)
                     self.assertEqual(first.get(timeout=1),n)
                 self.assertEqual(other.qsize(),48)
                 self.assertNotEqual(iptv.tune_key(item),iptv.tune_key(dict(item,hz=602000000)))
@@ -185,6 +186,88 @@ class Streaming(unittest.TestCase):
             self.hub.close()
             self.assertEqual(source.call_count,1)
             self.assertFalse(self.hub.viewers)
+
+    def pool(self,n):
+        devices = [Mock(tv_active=False,tabs={}) for _ in range(n)]
+        for radio in devices:
+            radio.exclusive.side_effect = lambda owner: contextlib.nullcontext()
+        devices[0].device.side_effect = devices.__getitem__
+        hub = iptv.Hub(devices[0],self.data,count=lambda:len(devices))
+        self.addCleanup(hub.close)
+        return hub,devices
+
+    def test_multiple_tuners_share_only_compatible_streams(self):
+        hub,devices = self.pool(9)
+        stations = [dict(self.channel,mode='TV',hz=hz) for hz in (554000000,602000000)]
+        stations += [dict(name='DAB',mode='DAB',hz=225648000,sid=sid) for sid in (71,72)]
+        stations += [dict(name='Radio',mode='NFM',hz=446006250+i*12500) for i in range(5)]
+        outputs = {}
+        def source(item,data,stop,publish,report):
+            index = item['_tuner']
+            outputs[index] = publish
+            publish((index,iptv.tune_key(item)))
+            stop.wait(10)
+        with patch('iptv.source',side_effect=source) as capture, contextlib.ExitStack() as stack:
+            pipes = [stack.enter_context(hub.subscribe(s)) for s in stations]
+            received = [pipe.get(timeout=2) for pipe in pipes]
+            self.assertEqual([x[1] for x in received],list(map(iptv.tune_key,stations)))
+            self.assertEqual({x[0] for x in received},set(range(9)))
+            self.assertIsNone(hub.available(9))
+            self.assertIsNone(hub.choose(('WFM',95000000,None),9))
+            with hub.subscribe(dict(stations[0],sid=99)) as tv, hub.subscribe(stations[2]) as dab:
+                self.assertEqual(len(hub.viewers),11)
+                self.assertEqual(capture.call_count,9)
+                outputs[received[0][0]](b'tv')
+                outputs[received[2][0]](b'dab')
+                for pipe in (tv,pipes[0]):
+                    self.assertEqual(pipe.get(timeout=1),b'tv')
+                for pipe in (dab,pipes[2]):
+                    self.assertEqual(pipe.get(timeout=1),b'dab')
+                self.assertTrue(all(p.empty() for p in pipes))
+            self.assertEqual(len(hub.feeds),9)
+        hub.close()
+        self.assertFalse(hub.feeds)
+        self.assertFalse(hub.viewers)
+        for radio in devices:
+            radio.exclusive.assert_called_once()
+
+    def test_secondary_can_scan_and_reopen_without_disturbing_viewer(self):
+        hub,devices = self.pool(3)
+        devices[0].tabs['panel'] = True
+        tv = dict(self.channel,mode='TV')
+        def source(item,data,stop,publish,report):
+            report(item['hz'])
+            publish(item['_tuner'])
+            stop.wait(8)
+        with patch('iptv.source',side_effect=source), hub.subscribe(tv) as first:
+            self.assertEqual(first.get(timeout=1),2)
+            with hub.exclusive() as index:
+                self.assertEqual(index,1)
+                self.assertIsNone(hub.available(3))
+            for hz in (95000000,99000000):
+                with hub.subscribe(dict(name='FM',mode='WFM',hz=hz)) as second:
+                    self.assertEqual(second.get(timeout=1),1)
+            self.assertFalse(hub.feeds[2].stop.is_set())
+            devices[0].exclusive.assert_not_called()
+
+    def test_simultaneous_browser_signal_levels_are_separate(self):
+        hub,devices = self.pool(2)
+        def source(item,data,stop,publish,report):
+            report(item['hz'])
+            publish(b'packet')
+            stop.wait(8)
+        levels = []
+        stop = threading.Event()
+        with patch('iptv.source',side_effect=source), hub.browser(self.channel,stop,levels.append) as a, \
+                hub.browser(dict(self.channel,hz=602000000),stop,levels.append) as b:
+            self.assertEqual(next(b),b'packet')
+            self.assertEqual(next(a),b'packet')
+            self.assertEqual(levels,[602000000,554000000])
+
+    def test_radio_source_uses_allocated_device(self):
+        with patch('iptv.capture') as capture:
+            iptv.source(dict(hz=95000000,mode='WFM',_tuner=3),self.data,threading.Event(),Mock(),Mock())
+            self.assertEqual(capture.call_args.kwargs['device_index'],3)
 
     def test_squelch_and_pcm(self):
         frame = bytearray(16*42)

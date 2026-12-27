@@ -42,6 +42,14 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(Reception(self.data,554000000).preferred,AUTO)
         self.assertIsNone(Reception(self.data,602000000).preferred)
 
+    def test_concurrent_multiplexes_keep_both_gain_profiles(self):
+        other = Reception(self.data,602000000)
+        other.switched(AUTO)
+        self.mon.remember(0)
+        other.remember(0)
+        self.assertEqual(Reception(self.data,554000000).preferred,LOW)
+        self.assertEqual(Reception(self.data,602000000).preferred,AUTO)
+
     def test_rollback_and_cooldown(self):
         for _ in range(3):
             target = self.sample(100)

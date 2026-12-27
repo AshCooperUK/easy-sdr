@@ -40,6 +40,17 @@ class TestGuide(unittest.TestCase):
         event = bytes([0,5,0xc9,0x58,0,minute,0,0,0x30,0,0x80,len(desc)])
         return table(kind,sid,info+event+desc,section)
 
+    def test_parallel_guide_writers_keep_both_multiplexes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'guide.json'
+            lineup = [dict(sid=4167),dict(sid=5000)]
+            a,b = Guide(lineup,path),Guide(lineup,path)
+            a.feed(packet(18,self.event(b'One',sid=4167)))
+            b.feed(packet(18,self.event(b'Two',sid=5000)))
+            a.save(946684801)
+            b.save(946684801)
+            self.assertEqual(set(Guide(lineup,path).schedule(946684801)),{4167,5000})
+
     def test_actual_other_and_rollover(self):
         guide = Guide([dict(sid=4167),dict(sid=5000)])
         data = b''.join(packet(18,event) for event in (
@@ -200,7 +211,8 @@ class TestTelevision(unittest.TestCase):
             with (patch.dict(sys.modules,sdrnative=api),
                   patch('freeview.sample_reception',side_effect=[result]),
                   patch('freeview.logging.warning')):
-                with tv_receiver(554000000,threading.Event()) as active:
+                with tv_receiver(554000000,threading.Event(),device_index=2) as active:
+                    self.assertTrue(all(c.args==(2,) for c in api.Device.open.call_args_list))
                     if result==(0,31):
                         self.assertIs(active,first)
                     else:

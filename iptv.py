@@ -28,12 +28,11 @@ import programme
 import radio_guide
 import rtsp
 from preset_store import validate_groups
-from receiver import capture
+from receiver import capture, device_count
 
 PORT = 8790
 RTSP_PORT = 8554
 USER = 'easysdr'
-LIMIT = 6
 PRIVATE = [ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
 
 
@@ -304,72 +303,134 @@ def source(item, data, stop, publish, report):
         def audio(message):
             publish(pcm(message[1]))
             return not stop.is_set()
-        capture(audio,lambda:False,lambda:None if stop.is_set() else plan)
+        capture(audio,lambda:False,lambda:None if stop.is_set() else plan,device_index=item.get("_tuner",0))
+
+
+class Feed:
+    """One USB capture, shared only by compatible viewers."""
+    def __init__(self,index,key):
+        self.index = index
+        self.key = key
+        self.stop = threading.Event()
+        self.pipes = set()
+        self.strength = None
+
+    def publish(self,block):
+        for pipe in self.pipes:
+            if pipe.full():
+                with contextlib.suppress(queue.Empty):
+                    pipe.get_nowait()
+            pipe.put_nowait(block)
 
 
 class Hub:
-    """One exclusive capture, independent bounded buffers for each player."""
-    def __init__(self,radio,data):
+    """Reserve a dongle under one lock, then open and read USB outside it."""
+    def __init__(self,radio,data,count=device_count):
         self.radio,self.data = radio,data
+        self.count = count
         self.lock = threading.Condition()
         self.viewers = {}
-        self.key = None
-        self.stop = threading.Event()
+        self.feeds = {}
+        self.scans = set()
         self.closed = False
-        self.strength = None
         self.browser_pipes = set()
 
-    def publish(self,block):
-        with self.lock:
-            for pipe in self.viewers:
-                if pipe.full():
-                    with contextlib.suppress(queue.Empty):
-                        pipe.get_nowait()
-                pipe.put_nowait(block)
+    def device(self,index):
+        return self.radio.device(index) if index else self.radio
 
-    def run(self,item,owner):
+    def panel(self,socket):
+        """Reserve an independent radio before the browser's first tune arrives."""
+        total = max(1,self.count())
+        tab = queue.Queue(maxsize=5)
+        with self.lock:
+            for index in range(total):
+                radio = self.device(index)
+                if index in self.feeds or index in self.scans or radio.tv_active or radio.tabs:
+                    continue
+                break
+            else:
+                # A single receiver retains the original tab sharing and pause behaviour.
+                if total>1:
+                    socket.send('All receivers are in use. Try again when one is free.')
+                    return
+                radio = self.radio
+            with radio.lock:
+                radio.tabs[tab] = None
+                radio.lock.notify_all()
         try:
-            with self.radio.exclusive(owner):
-                if not self.stop.is_set():
-                    source(item,self.data,self.stop,self.publish,lambda n:setattr(self,'strength',n))
-        except Exception as exc:
-            logging.warning('Home TV receiver: %s',exc)
+            radio.handle(socket,tab)
         finally:
             with self.lock:
-                self.publish(None)
-                self.viewers.clear()
-                self.key = None
+                self.lock.notify_all()
+
+    def available(self,total):
+        # Leave the first device available to the panel, recorder and guide
+        # whenever possible. Keep the original pause/resume on single SDRs.
+        for i in reversed(range(total)):
+            if i in self.feeds or i in self.scans:
+                continue
+            radio = self.device(i)
+            if not radio.tv_active and (total==1 or not radio.tabs):
+                return i
+        return None
+
+    def choose(self,key,total):
+        for feed in self.feeds.values():
+            if feed.key==key and not feed.stop.is_set():
+                return feed
+        # Wait for a closing feed rather than opening the same signal twice.
+        if any(feed.key==key for feed in self.feeds.values()):
+            return None
+        index = self.available(total)
+        return Feed(index,key) if index is not None else None
+
+    def run(self,feed,item,owner):
+        def publish(block):
+            with self.lock:
+                feed.publish(block)
+        try:
+            with self.device(feed.index).exclusive(owner):
+                if not feed.stop.is_set():
+                    source(dict(item,_tuner=feed.index),self.data,feed.stop,publish,
+                           lambda n:setattr(feed,'strength',n))
+        except Exception as exc:
+            logging.warning('Home TV receiver %s: %s',feed.index,exc)
+        finally:
+            with self.lock:
+                feed.publish(None)
+                for pipe in feed.pipes:
+                    self.viewers.pop(pipe,None)
+                    self.browser_pipes.discard(pipe)
+                del self.feeds[feed.index]
                 self.lock.notify_all()
 
     @contextlib.contextmanager
     def subscribe(self,item,browser=False):
         key = tune_key(item)
         pipe = queue.Queue(maxsize=48)
+        total = max(1,self.count())
         with self.lock:
-            # An old HTTP connection may take a moment to notice a channel change.
-            self.lock.wait_for(lambda:self.closed or self.key is None or
-                               (self.key==key and not self.stop.is_set()),timeout=2.5)
-            if self.closed or len(self.viewers)>=LIMIT or (self.key is not None and
-                    (self.stop.is_set() or self.key!=key)):
-                raise Busy()
-            if self.key is None and self.radio.tv_active:
+            feed = self.lock.wait_for(lambda:self.closed or self.choose(key,total),timeout=2.5)
+            if self.closed or not feed:
                 raise Busy()
             self.viewers[pipe] = item['name']
+            feed.pipes.add(pipe)
             if browser:
                 self.browser_pipes.add(pipe)
-            if self.key is None:
-                self.strength = None
-                self.key = key
-                self.stop.clear()
-                threading.Thread(target=self.run,args=(item,'tv' if browser else 'iptv'),daemon=True).start()
+                pipe.feed = feed
+            if feed.index not in self.feeds:
+                self.feeds[feed.index] = feed
+                threading.Thread(target=self.run,args=(feed,item,'tv' if browser else 'iptv'),
+                                 daemon=True).start()
         try:
             yield pipe
         finally:
             with self.lock:
                 self.browser_pipes.discard(pipe)
                 self.viewers.pop(pipe,None)
-                if not self.viewers:
-                    self.stop.set()
+                feed.pipes.discard(pipe)
+                if not feed.pipes:
+                    feed.stop.set()
                 self.lock.notify_all()
 
     @contextlib.contextmanager
@@ -385,32 +446,41 @@ class Hub:
                             continue
                         if block is None:
                             raise RuntimeError('Freeview signal lost.')
-                        if not reported and self.strength is not None:
-                            report(self.strength)
+                        if not reported and pipe.feed.strength is not None:
+                            report(pipe.feed.strength)
                             reported = True
                         yield block
                 yield blocks()
         except Busy:
-            raise RuntimeError('Another TV is using a different frequency.')
+            raise RuntimeError('All receivers are in use.')
 
     @contextlib.contextmanager
     def exclusive(self):
+        total = max(1,self.count())
         with self.lock:
-            if not self.lock.wait_for(lambda:self.key is None,timeout=1.5):
-                raise RuntimeError('Stop streaming to your TVs before scanning.')
+            self.lock.wait_for(lambda:self.closed or self.available(total) is not None,timeout=1.5)
+            index = self.available(total)
+            if self.closed or index is None:
+                raise RuntimeError('All receivers are in use.')
+            self.scans.add(index)
         try:
-            with self.radio.exclusive('tv'):
-                yield
+            with self.device(index).exclusive('tv'):
+                yield index
         except Busy:
             raise RuntimeError('Another TV is using the receiver.')
+        finally:
+            with self.lock:
+                self.scans.discard(index)
+                self.lock.notify_all()
 
     def close(self):
         with self.lock:
             self.closed = True
-            self.stop.set()
-            self.publish(None)
+            for feed in self.feeds.values():
+                feed.stop.set()
+                feed.publish(None)
             self.lock.notify_all()
-            self.lock.wait_for(lambda:self.key is None,timeout=6)
+            self.lock.wait_for(lambda:not self.feeds,timeout=6)
 
 
 @contextlib.contextmanager
@@ -678,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
             now = int(time.time())
             self.reply(200,dict(user_info=dict(username=server.username,password=password,auth=1,status='Active',
                 message='Easy SDR',exp_date=None,is_trial='0',active_cons=str(len(server.hub.viewers)),
-                created_at='0',max_connections=str(LIMIT),allowed_output_formats=['ts']),
+                created_at='0',max_connections='0',allowed_output_formats=['ts']),
                 server_info=dict(url=server.host,port=str(PORT),https_port='0',server_protocol='http',
                 rtmp_port='0',timezone='UTC',timestamp_now=now,
                 time_now=time.strftime('%Y-%m-%d %H:%M:%S',time.gmtime(now)))))
@@ -732,6 +802,7 @@ def valid_login(username,password):
 class Sharing:
     def __init__(self,radio,data):
         self.radio,self.data = radio,data
+        self.hub = Hub(radio,data)
         self.path = data/'home-tv.json'
         self.lock = threading.Lock()
         self.server = None
@@ -768,7 +839,7 @@ class Sharing:
         server.emby = self.emby
         server.host,server.password = self.host,self.password
         server.network = ipaddress.ip_network(self.host+'/24',strict=False)
-        server.hub = Hub(self.radio,self.data)
+        server.hub = self.hub
         server.token = self.token
         server.catalogue = lambda: Catalogue(self.data)
         server.rtsp_enabled = False
@@ -797,6 +868,7 @@ class Sharing:
             self.server.shutdown()
             self.server.server_close()
             self.server.hub.close()
+            self.hub = Hub(self.radio,self.data)
             self.server = None
 
     def save(self,enabled):

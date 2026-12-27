@@ -19,14 +19,20 @@ set -- -f compose.yaml
 route=/
 case "$os" in
   Linux)
-    # Locate a supported RTL2832U. Don't pass the entire host USB bus into Docker.
+    # Expose only the detected RTL2832U nodes, never the entire host USB bus.
+    extra_devices=
     if [ -z "${SDR_DEVICE:-}" ]; then
       for device in /sys/bus/usb/devices/*; do
         [ -r "$device/idVendor" ] && [ -r "$device/idProduct" ] || continue
         case "$(cat "$device/idVendor"):$(cat "$device/idProduct")" in
           0bda:2832|0bda:2838)
-            SDR_DEVICE=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$device/busnum")" "$(cat "$device/devnum")")
-            break ;;
+            node=$(printf '/dev/bus/usb/%03d/%03d' "$(cat "$device/busnum")" "$(cat "$device/devnum")")
+            [ -c "$node" ] || continue
+            if [ -z "${SDR_DEVICE:-}" ]; then
+              SDR_DEVICE=$node
+            else
+              extra_devices="$extra_devices $node"
+            fi ;;
         esac
       done
     fi
@@ -44,6 +50,27 @@ case "$os" in
       SDR_GROUP=$(stat -c %g "$SDR_DEVICE")
       export SDR_GROUP
       set -- "$@" -f compose.usb.yaml
+      if [ -n "$extra_devices" ]; then
+        # Numeric USB paths from sysfs only. Compose merges devices by target.
+        override=$(mktemp .scanner-data/receivers.XXXXXXXX)
+        trap 'rm -f -- "$override"' EXIT
+        groups="$SDR_GROUP"
+        {
+          printf 'services:\n  scanner:\n    devices:\n'
+          for node in $extra_devices; do
+            printf '      - "%s:%s:rw"\n' "$node" "$node"
+            gid=$(stat -c %g "$node")
+            case " $groups " in *" $gid "*) ;; *) groups="$groups $gid" ;; esac
+          done
+          if [ "$groups" != "$SDR_GROUP" ]; then
+            printf '    group_add:\n'
+            for gid in $groups; do
+              if [ "$gid" != "$SDR_GROUP" ]; then printf '      - "%s"\n' "$gid"; fi
+            done
+          fi
+        } >"$override"
+        set -- "$@" -f "$override"
+      fi
     else
       printf '%s\n' 'No RTL-SDR found. Opening the connection test with a demo option.'
       route=/check

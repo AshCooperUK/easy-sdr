@@ -333,13 +333,22 @@ class RFHeadroom:
         return True
 
 
-def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, report_gain=None):
+def device_count():
+    """Enumerate on demand without opening a device that might be playing."""
+    try:
+        from rtlsdr.librtlsdr import librtlsdr
+        return librtlsdr.rtlsdr_get_device_count()
+    except (ImportError,OSError):
+        return 0
+
+
+def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, report_gain=None, device_index=0):
     """Keep multiple USB reads in flight while the previous block is decoded."""
     from rtlsdr import RtlSdr
     from rtlsdr.librtlsdr import librtlsdr
     if not librtlsdr.rtlsdr_get_device_count():
         raise FileNotFoundError('No RTL-SDR')
-    sdr = RtlSdr()
+    sdr = RtlSdr(device_index=device_index)
     receiver = None
     try:
         done = False

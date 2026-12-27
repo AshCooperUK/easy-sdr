@@ -101,9 +101,9 @@ def identify(raw,hz,rate,stop):
 
 
 @contextlib.contextmanager
-def receiver():
+def receiver(device_index=0):
     from rtlsdr import RtlSdr
-    with contextlib.closing(RtlSdr()) as dev:
+    with contextlib.closing(RtlSdr(device_index=device_index)) as dev:
         dev.sample_rate = SAMPLE_RATE
         dev.gain = 'auto'
         yield dev
@@ -118,10 +118,10 @@ def capture(dev,blocks,stop):
     return data
 
 
-def scan(stop,progress):
+def scan(stop,progress,device_index=0):
     command(333000,'1/2')  # Verify the optional worker before opening USB.
     found = []
-    with receiver() as dev:
+    with receiver(device_index) as dev:
         for n,hz in enumerate(CENTRES,1):
             if stop.is_set():
                 break
@@ -147,12 +147,12 @@ def scan(stop,progress):
     return found
 
 
-def play(item,stop,send):
+def play(item,stop,send,device_index=0):
     """Pipe IQ -> LeanDVB -> FFmpeg -> browser. Never record aerial samples."""
     options = dict(stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,creationflags=FLAGS)
     decoder = command(item['rate'],item['code'])
     encoder = freeview.command(freeview.ffmpeg(),item['sid'])
-    with receiver() as dev, contextlib.ExitStack() as stack:
+    with receiver(device_index) as dev, contextlib.ExitStack() as stack:
         dev.center_freq = item['hz']
         capture(dev,3,stop)
         if stop.is_set():

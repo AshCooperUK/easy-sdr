@@ -13,6 +13,7 @@ import time
 
 # UK UHF channels 21-48. Centres are in Hz, each multiplex is 8 MHz wide.
 FREQUENCIES = tuple(range(474_000_000,691_000_000,8_000_000))
+GUIDE_WRITE = threading.Lock()
 
 
 def word(b, i):
@@ -369,6 +370,17 @@ class Guide(Directory):
             self.save(now)
 
     def save(self, now):
+        # Concurrent multiplexes each know different parts of the schedule.
+        # Refresh the disk baseline before overlaying this tuner's live pages.
+        with GUIDE_WRITE:
+            if self.path and self.path.is_file() and self.pages:
+                disk = Guide([dict(sid=sid) for sid in self.sids],self.path)
+                self.cached.update(disk.cached)
+                for key,value in disk.details.items():
+                    self.details.setdefault(key,value)
+            self._save(now)
+
+    def _save(self, now):
         schedule = self.schedule(now)
         for sid,events in schedule.items():
             for i,event in enumerate(events):
@@ -434,10 +446,10 @@ def inspect_mux(device, stop, seconds=3.6):
     return directory
 
 
-def scan(stop, report):
+def scan(stop, report, device_index=0):
     from sdrnative import Device
     numbers, found = {}, {}
-    with Device.open() as device:
+    with Device.open(device_index) as device:
         for index,hz in enumerate(FREQUENCIES):
             if stop.is_set():
                 break
@@ -555,11 +567,11 @@ def clean_reception(sample):
 
 
 @contextlib.contextmanager
-def tv_receiver(hz, stop, monitor=None):
+def tv_receiver(hz, stop, monitor=None, device_index=0):
     from sdrnative import Device, TunerFamily, DemodFamily, SDRNativeError, version
     with contextlib.ExitStack() as stack:
         def open_tuner():
-            dev = stack.enter_context(Device.open())
+            dev = stack.enter_context(Device.open(device_index))
             if not tune(dev,hz,True,4000):
                 raise RuntimeError('No TV signal here. Check the aerial or scan again.')
             return dev
@@ -658,7 +670,7 @@ def monitored_blocks(dev,stop,monitor):
 def live_blocks(item,stop,report,data=None):
     from sdrnative import SDRNativeError
     monitor = Reception(data,item['hz'])
-    with tv_receiver(item['hz'],stop,monitor) as dev:
+    with tv_receiver(item['hz'],stop,monitor,item.get('_tuner',0)) as dev:
         if stop.is_set():
             yield ()
             return
@@ -796,7 +808,7 @@ def save_favourite(path, channels, slot, sid):
 
 
 def session(socket, path, hub=None):
-    """One TV client at a time. A channel change joins the previous worker."""
+    """A channel change joins this browser's previous worker."""
     from websockets.exceptions import ConnectionClosed
     channels = load_channels(path)
     favourites = path.with_name('freeview-favourites.json')
@@ -816,24 +828,24 @@ def session(socket, path, hub=None):
                 import datv
                 if action=='datvPlay':
                     send(serial=serial,playing=index)
-                    with ownership():
-                        datv.play(amateur[index],stop,socket.send)
+                    with ownership() as tuner:
+                        datv.play(amateur[index],stop,socket.send,tuner or 0)
                 elif action=='datvList':
                     amateur[:] = datv.load(amateur_path)
                     send(serial=serial,amateur=amateur)
                 else:
                     def update(n,hz,count):
                         send(serial=serial,step=n,total=len(datv.CENTRES),hz=hz,found=count)
-                    with ownership():
-                        found = datv.scan(stop,update)
+                    with ownership() as tuner:
+                        found = datv.scan(stop,update,tuner or 0)
                     if not stop.is_set():
                         amateur[:] = datv.save(amateur_path,found)
                         send(serial=serial,amateur=amateur,found=len(found))
             elif action=='scan':
                 def progress(n,count):
                     send(serial=serial,step=n,total=len(FREQUENCIES),found=count)
-                with ownership():
-                    result = scan(stop,progress)
+                with ownership() as tuner:
+                    result = scan(stop,progress,tuner or 0)
                 if stop.is_set():
                     return
                 if not result:

@@ -135,8 +135,11 @@ class Radio:
     """Share a single receiver. Discard stale blocks rather than queueing delay."""
     remote = None
 
-    def __init__(self, source=None, data=DATA):
-        self.source = source or partial(capture, gain_request=self.current_gain, report_gain=self.report_gain)
+    def __init__(self, source=None, data=DATA, index=0):
+        self.data = data
+        self.others = {}
+        self.source = source or partial(capture, gain_request=self.current_gain, report_gain=self.report_gain,
+                                        device_index=index)
         self.gain_requests = {}
         self.gain_status = None
         self.tabs = {}
@@ -146,6 +149,18 @@ class Radio:
         self.lock = threading.Condition()
         self.remote = Remote(self,data,parse_plan,parse_gain)
         threading.Thread(target=self.run, daemon=True).start()
+
+    def device(self,index):
+        if not index:
+            return self
+        with self.lock:
+            if index not in self.others:
+                self.others[index] = Radio(data=self.data,index=index)
+            return self.others[index]
+
+    def streaming(self):
+        with self.lock:
+            return bool(self.tv_active or any(r.tv_active for r in self.others.values()))
 
     def current_plan(self):
         with self.lock:
@@ -304,11 +319,12 @@ class Radio:
                 self.tabs[tab] = request
         return request, gain_changed
 
-    def handle(self, socket):
-        tab = queue.Queue(maxsize=5)
-        with self.lock:
-            self.tabs[tab] = None
-            self.lock.notify()
+    def handle(self, socket, tab=None):
+        if tab is None:
+            tab = queue.Queue(maxsize=5)
+            with self.lock:
+                self.tabs[tab] = None
+                self.lock.notify()
         acknowledged = None
         last_gain = None
         requested = None
@@ -435,15 +451,11 @@ def main():
                         break
                     socket.send(json.dumps(sharing.change(action)))
             elif socket.request.path=='/freeview':
-                server_tv = sharing.server
-                if server_tv:
-                    freeview.session(socket,DATA/'freeview.json',server_tv.hub)
-                else:
-                    radio.television(socket)
+                freeview.session(socket,DATA/'freeview.json',sharing.hub)
             elif socket.request.path=='/probe':
                 radio.probe(socket)
             else:
-                radio.handle(socket)
+                sharing.hub.panel(socket)
         finally:
             with lock:
                 active.discard(socket)
@@ -457,11 +469,11 @@ def main():
             radio_guide_worker = None
             if os.getenv('SCANNER_ONLINE_GUIDE','1')!='0':
                 art_worker = threading.Thread(target=programme.worker,
-                                               args=(DATA,stopping,lambda:bool(radio.tv_active)),daemon=True)
+                                               args=(DATA,stopping,radio.streaming),daemon=True)
                 art_worker.start()
                 radio_guide_worker = threading.Thread(target=radio_guide.worker,
                     args=(DATA,lambda:iptv.Catalogue(DATA).items.values(),stopping,
-                          lambda:bool(radio.tv_active) or not sharing.server),daemon=True)
+                          lambda:radio.streaming() or not sharing.server),daemon=True)
                 radio_guide_worker.start()
         if not CONTAINER and sys.platform=='win32':
             threading.Thread(target=stop_on_request,args=(server,initial,active,lock,stopping,sharing),daemon=True).start()

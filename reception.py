@@ -1,10 +1,12 @@
 """Freeview gain selection driven by transport errors, independent of the UI."""
 import json
 import logging
+import threading
 import time
 
 AUTO = 'auto'
 LOW = 'reduced'
+HISTORY_WRITE = threading.Lock()
 
 
 class Reception:
@@ -40,15 +42,22 @@ class Reception:
     def remember(self, rate):
         if self.saved or not self.path or self.profile is None:
             return
-        self.history[self.key] = dict(profile=self.profile,error_rate=round(rate,8),
-                                      verified=int(time.time()))
-        tmp = self.path.with_suffix('.tmp')
-        try:
-            tmp.write_text(json.dumps(self.history,indent=2),encoding='utf8')
-            tmp.replace(self.path)
-            self.preferred = self.profile
-        except OSError as exc:
-            logging.warning('Freeview gain history unavailable: %s',exc)
+        with HISTORY_WRITE:
+            try:
+                recent = json.loads(self.path.read_bytes())
+                if isinstance(recent,dict):
+                    self.history.update(recent)
+            except (OSError,ValueError):
+                pass
+            self.history[self.key] = dict(profile=self.profile,error_rate=round(rate,8),
+                                          verified=int(time.time()))
+            tmp = self.path.with_suffix('.tmp')
+            try:
+                tmp.write_text(json.dumps(self.history,indent=2),encoding='utf8')
+                tmp.replace(self.path)
+                self.preferred = self.profile
+            except OSError as exc:
+                logging.warning('Freeview gain history unavailable: %s',exc)
         self.saved = True  # Never write per packet or retry on every frame.
 
     def begin(self,now):
