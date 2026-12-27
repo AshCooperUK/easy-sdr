@@ -25,7 +25,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install --only-binary=:all: -r requirements.txt imageio-ffmpeg==0.8.2 sdrnative==0.1.0
+      - run: |
+          python -m pip install --only-binary=:all: -r requirements.txt imageio-ffmpeg==0.8.2 sdrnative==0.1.0
       - name: Compile the native Mac decoders
         if: runner.os == 'macOS'
         run: |
