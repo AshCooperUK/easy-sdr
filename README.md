@@ -1,5 +1,17 @@
 # Easy SDR Scanner · Touch
 
+## [Download Easy SDR](https://github.com/AshCooperUK/easy-sdr/releases/latest)
+
+Extract one release package to a writable folder. Choose the named download under **Assets**. GitHub's automatic source archives omit the bundled runtimes.
+
+| Package | How to start |
+| --- | --- |
+| **Easy-SDR-Windows-x64.zip** | Double-click **Start Scanner.cmd**. Python and the receiver helper are included. For Docker on Windows use **Start Docker.cmd** in this same package. |
+| **Easy-SDR-Linux-x64.tar.gz** | On a recent x86-64 Linux desktop with glibc, extract the archive, open a terminal inside **Easy-SDR** and run `./start-linux.sh`. The runtime and decoders are included. Keep the terminal open and press Ctrl+C to stop. |
+| **Easy-SDR-Docker.zip** | With Docker, Compose and curl installed on Linux or macOS, run `sh "Start Scanner.command"` in the extracted folder. The first build needs internet access. Linux supports direct USB. macOS uses a host helper. |
+
+Open [Easy SDR](http://127.0.0.1:8080/) on that computer. [Connection test](http://127.0.0.1:8080/check) includes a demo if no dongle is connected. Each fresh install starts with default presets. To copy your own, use Export JSON and Import file.
+
 ## National channels
 
 Click or tap the large radio channel name to see every saved preset in the current group. Choose one to stop scanning and tune directly to it. The list keeps your preset numbers, skips empty slots and shows the current FM or DAB programme when available. The thumbwheel and the separate frequency entry still work.
@@ -78,7 +90,7 @@ Open **Advanced settings → Home TV streaming** on the receiver PC. Enable shar
 
 ## Choose how to start
 
-Extract the ZIP into a writable folder. **Easy SDR Scanner.html** runs a clearly labelled simulation even without Docker, a network or a radio. The live scanner and the demo use separate settings.
+Extract the archive into a writable folder. **Easy SDR Scanner.html** runs a clearly labelled simulation even without Docker, a network or a radio. The live scanner and the demo use separate settings.
 
 | Computer | Start here |
 | --- | --- |
