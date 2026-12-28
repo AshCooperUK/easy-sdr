@@ -17,6 +17,7 @@ class Call:
     """Keep the onset, bridge short pauses and trim three seconds of quiet."""
     def __init__(self, data):
         self.root = data/'recordings'
+        self.title = ''
         self.pending = []
         self.process = None
         self.saved = ''
@@ -53,12 +54,62 @@ class Call:
             freq, name = recording.filename(hz, self.start)
             with recording.create_file(self.root/freq, name) as file:
                 self.name = Path(file.name).name
-                self.process = recording.encoder(file)
+                self.process = recording.encoder(file,self.title)
         if self.pending:
             self.process.stdin.write(b''.join(self.pending))
             self.pending.clear()
         self.process.stdin.write(pcm)
         return True
+
+
+class Conversations:
+    """One independent MP3 encoder and silence timer per received frequency."""
+    def __init__(self, data):
+        self.data = data
+        self.calls = {}
+        self.scan = None
+        self.saved = ''
+
+    @property
+    def recording(self):
+        return any(call.process for call in self.calls.values())
+
+    def push(self, hz, pcm, offset):
+        call = self.calls.get(hz)
+        if call is None:
+            if pcm is None:
+                return False
+            self.calls[hz] = call = Call(self.data)
+            if self.scan and not self.scan.flags['manual']:
+                group,plan,numbers = self.scan.windows[self.scan.index]
+                number = next((n for i,n in numbers.items() if plan[i][0]==hz),None)
+                if number:
+                    label = group.replace(chr(0),'').split(' · ')[0]
+                    if label=='UK PMR446':
+                        label='PMR446'
+                    call.title = f'{label} CH {number:02d}'
+        audible = call.push(hz, pcm, offset)
+        if not call.process and not call.pending:
+            self.calls.pop(hz)
+            if call.saved:
+                self.saved = call.saved
+        return audible
+
+    def finish(self, keep=()):
+        # Close every encoder even if one FFmpeg process has failed.
+        error = None
+        for hz in list(self.calls):
+            if hz in keep:
+                continue
+            call = self.calls.pop(hz)
+            try:
+                call.finish()
+                if call.saved:
+                    self.saved = call.saved
+            except Exception as exc:
+                error = exc
+        if error:
+            raise error
 
 
 def integer(value, low, high):
@@ -100,6 +151,19 @@ class Scan:
         if self.index is None:
             raise ValueError
         self.position = list(self.windows[self.index][2]).index(self.slot)
+        # Decide per hardware window. A wide group can mix parallel
+        # windows and individual turns, without ever recording other presets.
+        self.parallel_windows = set()
+        if self.flags['scanning'] and not any(self.flags[k] for k in
+                ('paused','tour','favourites','manual')):
+            for index,(_,plan,numbers) in enumerate(self.windows):
+                if len(numbers)<2 or len(numbers)!=sum(ch is not None for ch in plan):
+                    continue
+                modes = {plan[i][1] for i in numbers}
+                freqs = sorted(plan[i][0] for i in numbers)
+                if modes <= {'NFM','AM'} or (modes=={'WFM'} and
+                        all(b-a>=200_000 for a,b in zip(freqs,freqs[1:]))):
+                    self.parallel_windows.add(index)
         self.skip = config.get('skip')
         self.skip_until = time.monotonic()+4
         self.reset()
@@ -108,6 +172,10 @@ class Scan:
         self.age = self.quiet = self.held = 0
         self.gates = set()
         self.locked = False
+
+    @property
+    def parallel(self):
+        return self.index in self.parallel_windows
 
     @property
     def plan(self):
@@ -127,6 +195,62 @@ class Scan:
             self.index = (self.index+1)%len(self.windows)
         self.slot = list(self.windows[self.index][2])[self.position]
         self.reset()
+
+    def parallel_frame(self, data, flags, levels, previous, calls):
+        group,plan,numbers = self.windows[self.index]
+        if self.skip and time.monotonic()<self.skip_until:
+            self.gates = {i for i in self.gates if [group,numbers[i]]!=self.skip}
+        # Audio is packed by raw flags, even for a signal rejected by squelch.
+        # Feed the first block to each onset buffer before choosing one speaker.
+        start = 42*len(plan)
+        for i,flag in enumerate(flags):
+            if i in numbers:
+                pcm = bytes(data[start:start+1600]) if i in self.gates else None
+                calls.push(plan[i][0],pcm,self.offset)
+            start += 1600*flag
+
+        # Preserve broadcast rotation without closing other recordings
+        # when every station fits in the same window.
+        if self.locked and plan[self.slot][1]=='WFM':
+            self.held += 1
+            if self.held>=188:
+                if len(self.windows)>1:
+                    self.next_window(calls)
+                    return
+                self.held = 0
+                active = [i for i in numbers if i in self.gates and i in previous]
+                if self.slot in active:
+                    self.slot = active[(active.index(self.slot)+1)%len(active)]
+        # Follow the first confirmed call. Don't chase a louder neighbour,
+        # but switch immediately if the foreground transmission has ended.
+        candidates = self.gates & previous
+        if self.locked and self.slot in self.gates:
+            self.quiet = 0
+            return
+        if candidates:
+            self.slot = max(candidates,key=lambda i:(levels[i],i==self.slot,-i))
+            self.locked = True
+            self.quiet = self.age = 0
+        elif self.locked:
+            self.quiet += 1
+            if self.quiet>=97:
+                self.locked = False
+                if len(self.windows)>1:
+                    self.next_window(calls)
+        else:
+            self.age += 1
+            if self.age>=9:
+                if len(self.windows)>1:
+                    self.next_window(calls)
+                    return
+                self.age = 0
+                slots = list(numbers)
+                self.slot = slots[(slots.index(self.slot)+1)%len(slots)]
+
+    def next_window(self, calls):
+        # Every channel in this plan was sampled during the same dwell.
+        self.position = len(self.windows[self.index][2])-1
+        self.advance(calls)
 
     def frame(self, data, call):
         group,plan,numbers = self.windows[self.index]
@@ -156,6 +280,9 @@ class Scan:
                    for j,ch in enumerate(plan)):
                 continue
             self.gates.add(i)
+        if self.parallel:
+            self.parallel_frame(data,flags,levels,previous,call)
+            return
         scanning = self.flags['scanning'] and not self.flags['paused']
         if scanning and not self.locked:
             self.age += 1
@@ -189,7 +316,7 @@ class Remote:
         self.radio = radio
         self.parsers = parse_plan,parse_gain
         self.lock = threading.RLock()
-        self.call = Call(data)
+        self.call = Conversations(data)
         self.scan = self.tab = None
         self.version = 0
         self.error = ''
@@ -197,7 +324,7 @@ class Remote:
     def status(self):
         with self.lock:
             info = self.scan.state() if self.scan else {}
-            return dict(active=bool(self.scan),version=self.version,recording=bool(self.call.process),
+            return dict(active=bool(self.scan),version=self.version,recording=self.call.recording,
                         saved=self.call.saved,error=self.error,**info)
 
     def stop(self):
@@ -223,7 +350,23 @@ class Remote:
                 raise ValueError
             scan = Scan(config,*self.parsers)
             old = self.scan
-            if old and old.plan[old.slot]==scan.plan[scan.slot] and not scan.skip:
+            if old and (old.parallel or scan.parallel):
+                group,plan,numbers = scan.windows[scan.index]
+                # Keep matching calls across gain/squelch edits, Hold and Skip.
+                # Switching AM/FM on the same frequency starts a fresh MP3.
+                before = {ch[:2] for ch in old.plan if ch}
+                if scan.parallel:
+                    keep = {plan[i][0] for i,n in numbers.items()
+                            if scan.skip != [group,n] and plan[i][:2] in before}
+                else:
+                    target = plan[scan.slot]
+                    held = not scan.flags['scanning'] or scan.flags['paused']
+                    keep = {target[0]} if held and target[:2] in before else set()
+                self.call.finish(keep)
+                if old.plan==scan.plan and not scan.skip:
+                    scan.gates = old.gates.copy()
+                    scan.locked = old.locked and scan.flags['scanning']
+            elif old and old.plan[old.slot]==scan.plan[scan.slot] and not scan.skip:
                 scan.locked = old.locked and scan.flags['scanning']
                 scan.gates = old.gates if old.plan==scan.plan else set()
             else:
@@ -258,6 +401,7 @@ class Remote:
                     plan,data = message
                     if self.scan.plan!=plan:
                         continue
+                    self.call.scan = self.scan
                     self.scan.frame(data,self.call)
                     if self.scan.plan!=plan:
                         with self.radio.lock:

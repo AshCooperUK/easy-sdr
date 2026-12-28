@@ -51,6 +51,10 @@ Press **Record** below the signal meter. Red means the radio is listening for co
 
 In **Advanced settings → Recording**, choose **Local** or **Remote**, then press **Save**. This preference is remembered by the browser.
 
+Open **Activity** (the pulse icon beside Freeview TV) to play, download or delete completed **Remote** recordings. Filter by date or frequency, or select a bar to open a busy channel. Activity reads from the receiver that made the recordings, including when a separate helper handles USB. Local downloads stay in your browser's download folder.
+
+**Scan all** monitors the 16 PMR446 channels together, or all 40 channels of a UK, US or CEPT CB group together. Wider groups are scanned in batches. Overlapping calls get separate MP3s when recording is armed. Automatic gain remembers stable settings for each receiver and tuning group, with overload protection still active.
+
 * **Local** is the default. Each completed conversation downloads automatically as one MP3 using the browser’s normal download settings. Keep the tab open until the download starts. Allow multiple downloads if the browser prompts. The server keeps no copy.
 * **Remote** saves MP3 files on the receiver computer. In direct USB Docker mode this is the persistent Docker data directory. With a separate USB helper, this is the helper's data directory. An example path is `.scanner-data/recordings/446.00625 MHz/446.00625 MHz - 01-23-45-27-12-2026.mp3`. Duplicate names get a number.
 

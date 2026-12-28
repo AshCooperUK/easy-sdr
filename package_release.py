@@ -6,6 +6,9 @@ ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'dist'
 GUIDE=ROOT/'output/pdf/Easy SDR Quick Start.pdf'
 BASE=[
+    'activity.py','activity.html','activity.js','test_activity.py',
+    'gain_memory.py','test_gain_memory.py','test_parallel_pmr.py','test_parallel_banks.py',
+    'test_parallel_windows.js','test_parallel_pmr.js',
     'iptv.py','rtsp.py','test_iptv.py','tuners.py','receiver-busy.mp4',
     'web_account.py','login.html','account.js','test_web_account.py',
     'channel_icons.py','channel-icons.zip','DejaVuSans-Bold.ttf','DejaVu-LICENSE.txt',

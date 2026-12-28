@@ -1,0 +1,131 @@
+<style>
+#openActivity {display:grid;place-items:center;min-height:34px;flex:none;width:36px;padding:0;color:var(--action);margin-left:auto;box-shadow:none;border-radius:9px}
+#openActivity + #openTV {margin-left:0}
+@container(max-width:315px) {
+ .radio header:has(#openActivity)::before {display:none}
+ .radio header #openActivity {margin-left:0}
+ .radio header #openTV {margin-right:auto}
+}
+#activity {padding:0;width:min(760px,96vw);max-width:96vw;max-height:94dvh;overflow:hidden;container-type:inline-size}
+#activity[open] {display:flex;flex-direction:column}
+#activity::backdrop,#eraseClip::backdrop {background:#050f18aa;backdrop-filter:blur(3px)}
+#activity, #eraseClip {font-variant-numeric:tabular-nums}
+#activity :is(button,a),#eraseClip button {box-shadow:none}
+#activity svg,#openActivity svg {width:21px;height:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.85;flex:none}
+#activity .actTop {display:flex;align-items:center;gap:9px;padding:14px 20px;border-bottom:1px solid var(--edge)}
+#activity .actTop h2 {margin-right:auto;letter-spacing:-.55px}
+#activity .actTop>svg {color:var(--action);width:25px;height:25px}
+#activity .actIcon {color:var(--sub);background:none;border:1px solid transparent;border-radius:10px;display:grid;place-items:center;width:38px;min-height:38px;padding:0}
+#activity .actIcon:hover {color:var(--action);background:var(--key);border-color:var(--edge)}
+#activity .actIcon.erase:hover {color:light-dark(#942336,#ff9ba8)}
+#activity a:focus-visible,#activity select:focus-visible {outline:2px solid var(--action)}
+#actScroll {padding:16px 20px 10px;overflow-y:auto;overscroll-behavior:contain;min-height:0;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+#activity .actFilters {display:grid;grid-template-columns:1fr 1.35fr;gap:10px;margin-bottom:14px}
+#activity label {display:grid;gap:5px;min-width:0;font-size:12px;font-weight:650;color:var(--sub)}
+#activity select {font:600 14px system-ui;width:100%;min-width:0;min-height:42px;background:var(--key);color:var(--ink);border:1px solid var(--edge);border-radius:10px;padding:6px 10px}
+#activity .actReadout {color:var(--glow);background:radial-gradient(ellipse at top right,color-mix(in srgb,var(--glass),var(--lit) 12%),var(--glass) 82%);border-radius:13px;box-shadow:inset 0 1px 4px #0005;display:grid;grid-template-columns:repeat(4,1fr);padding:17px 0}
+#activity .actReadout div {display:grid;gap:5px;text-align:center;padding-inline:5px}
+#activity .actReadout div+div {border-left:1px solid #aad8e129}
+#activity .actReadout b {font-size:clamp(18px,3.35cqw,25px);letter-spacing:-.5px;color:var(--lit);line-height:1.15}
+#activity .actReadout span {font-size:12px;color:#c4dadd}
+#activity h3 {margin:0;font-size:16px;letter-spacing:-.2px}
+#activity .actSection {display:flex;align-items:center;justify-content:space-between;margin:20px 0 9px;gap:6px}
+#activity .actSection small {color:var(--sub)}
+#activity .actRank {display:grid;width:100%;grid-template-columns:minmax(0,33%) 1fr minmax(32px,max-content);align-items:center;gap:12px;padding:2px 0;border:none;background:none;text-align:left;min-height:32px}
+#activity .actRank:hover {color:var(--action)}
+#activity .actRank span,#activity .actName {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#activity .actRank i {background:var(--key);border-radius:4px;height:9px;overflow:hidden}
+#activity .actRank em {height:100%;background:var(--action);border-radius:4px;display:block}
+#activity .actRank strong {text-align:right;font:600 14px Consolas,monospace}
+#actSwitch {display:flex;border-radius:9px;background:var(--glass);padding:3px;gap:2px}
+#actSwitch button {min-height:30px;border-radius:7px;padding:4px 11px;font-size:12px}
+#actSwitch button[aria-pressed=false] {color:#c4dadd;border-color:transparent;background:none}
+#actSwitch button[aria-pressed=true] {background:var(--lit);color:#102b30;border-color:transparent}
+#activity h4 {margin:0;padding:10px 0;color:var(--sub);font-size:12px;display:flex;align-items:center;gap:10px;font-weight:650}
+#activity h4::after {content:"";flex:1;height:1px;background:var(--edge)}
+#activity .actClip {display:grid;align-items:center;grid-template-columns:40px 78px minmax(0,1fr) auto 38px 38px;gap:7px;padding:7px 0;border-bottom:1px solid color-mix(in srgb,var(--edge) 55%,transparent)}
+#activity .actClip:last-child {border-bottom:0}
+#activity .actClip time,#activity .length {font:500 14px Consolas,monospace}
+#activity .actClip time {color:var(--action)}
+#activity .actClip small {display:block;color:var(--sub);margin-top:2px;font-size:12px}
+#activity .actClip .length {color:var(--sub);margin-right:4px}
+#activity .actClip .play {border-radius:50%;color:var(--action);background:color-mix(in srgb,var(--action) 12%,transparent)}
+#activity .play svg {width:17px;height:17px;fill:currentColor;stroke-width:1.5}
+#activity .actClip.isPlaying .play {color:var(--on);background:var(--action)}
+#actPlayer {padding:10px 20px 14px;border-top:1px solid var(--edge);background:var(--shell);display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px}
+#actPlayer audio {width:100%;height:40px;grid-column:1/-1}
+#actPlayer b {text-overflow:ellipsis;white-space:nowrap;overflow:hidden;min-width:0}
+#actEmpty {text-align:center;padding:32px 12px;line-height:1.6}
+#actEmpty svg {width:34px;height:34px;color:var(--action);margin-bottom:6px}
+#actEmpty p {margin:5px auto;max-width:390px}
+#actMore {width:100%;margin:10px 0}
+#actMessage:not(:empty) {padding:10px 20px;background:var(--key);color:var(--ink)}
+#eraseClip {width:min(390px,92vw)}
+#eraseClip p {line-height:1.55;overflow-wrap:anywhere}
+#eraseConfirm {background:#b2253a;border-color:#b2253a;color:white}
+@container (max-width:540px) {
+ #activity .actTop {padding:10px 12px;gap:5px}
+ #actScroll {padding:12px}
+ #activity .actReadout {grid-template-columns:repeat(2,1fr);gap:14px 0;padding:14px 0}
+ #activity .actReadout div:nth-child(3) {border:0}
+ #activity .actReadout b {font-size:20px}
+ #activity .actReadout span {font-size:11px}
+ #activity .actFilters {gap:7px;grid-template-columns:1fr 1.15fr}
+ #activity select {padding:4px;font-size:13px}
+ #activity .actRank {grid-template-columns:minmax(0,45%) 1fr minmax(24px,max-content);gap:7px;min-height:35px;font-size:13px}
+ #activity .actClip {grid-template-columns:38px 1fr auto 37px 37px;gap:4px;font-size:13px}
+ #activity .actClip .play {grid-row:1/3;grid-column:1}
+ #activity .actClip time {grid-row:2;grid-column:2;font-size:12px}
+ #activity .actName {grid-row:1;grid-column:2/4}
+ #activity .actName small {font-size:11px}
+ #activity .actClip .length {grid-row:2;grid-column:3;font-size:12px}
+ #activity .actClip :is(a,.erase) {grid-row:1/3}
+ #actSwitch button {padding:3px 7px}
+ #activity h3 {font-size:15px}
+ #actPlayer {padding:6px 10px}
+}
+@container (max-width:355px) {
+ #activity .actSection {flex-wrap:wrap}
+ #activity .actSection small {display:none}
+ #activity .actClip {gap:2px}
+}
+</style>
+<dialog id="activity" aria-labelledby="actTitle">
+  <div class="actTop"><h2 id="actTitle">Activity</h2>
+    <button id="actReload" class="actIcon"></button><button id="actClose" class="actIcon" autofocus></button>
+  </div>
+  <div id="actMessage" role="status"></div>
+  <div id="actScroll">
+    <div class="actFilters">
+      <label>Date<select id="actDate"></select></label>
+      <label>Frequency<select id="actFreq"></select></label>
+    </div>
+    <div class="actReadout">
+      <div><b id="actCount">0</b><span>Transmissions</span></div>
+      <div><b id="actChannels">0</b><span>Active channels</span></div>
+      <div><b id="actDuration">0s</b><span>Audio</span></div>
+      <div><b id="actStorage">0 MB</b><span>Recorded</span></div>
+    </div>
+    <div id="actEmpty" hidden><h3>No recordings yet</h3><p></p></div>
+    <section id="actStats" hidden>
+      <div class="actSection"><h3>Most active channels</h3><small>Transmissions</small></div>
+      <div id="actBars"></div>
+    </section>
+    <section id="actRecent" hidden>
+      <div class="actSection"><h3 id="actHeading">Recent activity</h3>
+        <div id="actSwitch" role="group" aria-label="Group recordings by">
+          <button id="actByDay" aria-pressed="true">Date</button><button id="actByFreq" aria-pressed="false">Frequency</button>
+        </div>
+      </div>
+      <div id="actRows"></div>
+      <button id="actMore" hidden>Show more</button>
+    </section>
+  </div>
+  <div id="actPlayer" hidden><b></b><button id="actStop" class="actIcon"></button>
+    <audio id="clipAudio" controls preload="none"></audio>
+  </div>
+</dialog>
+<dialog id="eraseClip" aria-labelledby="eraseTitle" aria-describedby="eraseInfo">
+  <h2 id="eraseTitle">Delete recording?</h2><p id="eraseInfo"></p>
+  <div class="row"><button id="eraseCancel" autofocus>Cancel</button><button id="eraseConfirm">Delete</button></div>
+</dialog>

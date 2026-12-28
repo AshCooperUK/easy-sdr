@@ -26,7 +26,8 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt /wheels/sdrnative-*.whl \
     && pip uninstall -y pyrtlsdrlib \
     && python -c "from rtlsdr.librtlsdr import librtlsdr; import numpy, websockets, sdrnative"
-COPY scanner.py freeview.py freeview.js freeview.html preset_store.py national.py receiver.py dab.py rds.py presets.html presets.js player.js live.js search.js check.html check.js ./
+COPY scanner.py freeview.py freeview.js freeview.html preset_store.py national.py receiver.py gain_memory.py dab.py rds.py presets.html presets.js player.js live.js search.js check.html check.js ./
 COPY ["Easy SDR Scanner.html", "./"]
+COPY activity.py activity.html activity.js ./
 EXPOSE 8080 8790 8554
 CMD ["python", "scanner.py"]
