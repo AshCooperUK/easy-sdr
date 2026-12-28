@@ -1,6 +1,7 @@
 """Local streaming tests without a dongle or a connection to a real TV."""
 import base64
 import contextlib
+import functools
 import http.client
 import ipaddress
 import json
@@ -11,6 +12,7 @@ import subprocess
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 from xml.etree import ElementTree
@@ -32,7 +34,8 @@ class Streaming(unittest.TestCase):
             dict(mode='NFM',name='',hz=446006250,star=False),
             dict(mode='RF',name='No audio',hz=380000000,star=False)])]
         (self.data/'presets.json').write_text(json.dumps(dict(groups=self.groups)))
-        self.hub = iptv.Hub(Mock(tv_active=False),self.data,count=lambda:1)
+        self.hub = iptv.Hub(Mock(tv_active=False,tabs={}),self.data,count=lambda:1,
+                            assignments=iptv.tuners.Assignments(self.data,lambda i:('Test','')))
 
     def test_catalogue_and_private_links(self):
         cat = iptv.Catalogue(self.data)
@@ -192,7 +195,8 @@ class Streaming(unittest.TestCase):
         for radio in devices:
             radio.exclusive.side_effect = lambda owner: contextlib.nullcontext()
         devices[0].device.side_effect = devices.__getitem__
-        hub = iptv.Hub(devices[0],self.data,count=lambda:len(devices))
+        hub = iptv.Hub(devices[0],self.data,count=lambda:len(devices),
+                       assignments=iptv.tuners.Assignments(self.data,lambda i:('Test',str(i))))
         self.addCleanup(hub.close)
         return hub,devices
 
@@ -231,6 +235,80 @@ class Streaming(unittest.TestCase):
         for radio in devices:
             radio.exclusive.assert_called_once()
 
+    def test_assignments_prefer_dedicated_then_shared_and_follow_serial(self):
+        hub,devices = self.pool(3)
+        self.assertEqual([r['role'] for r in hub.settings()['receivers']],['both']*3)
+        hub.settings({'serial:0':'tv','serial:1':'radio'})
+        self.assertIs(hub.guide_device(),devices[0])
+        self.assertIs(hub.radio_device(),devices[1])
+        self.assertEqual(hub.choose(('TV',554000000,None),3).index,0)
+        self.assertEqual(hub.choose(('DAB',225648000,12),3).index,1)
+        with hub.exclusive() as tuner:
+            self.assertEqual(tuner,0)
+            self.assertEqual(hub.available(3,'tv'),2)
+            devices[2].tabs['panel'] = True
+            self.assertIsNone(hub.available(3,'tv'))
+            self.assertIsNone(hub.guide_device())
+        saved = iptv.tuners.Assignments(self.data,lambda i:('Test',str(2-i)))
+        saved.detect(3)
+        self.assertEqual([saved.role(i) for i in range(3)],['both','radio','tv'])
+        for changes in ({'serial:0':'both','bad':'tv'},{'serial:0':'invalid'},[]):
+            with self.assertRaises(ValueError):
+                hub.settings(changes)
+        self.assertEqual(hub.assignments.role(0),'tv')
+        hub.settings({'serial:0':'both'})
+        self.assertEqual(hub.assignments.role(0),'both')
+
+    def test_identical_serials_and_no_connected_radios(self):
+        a = iptv.tuners.Assignments(self.data,lambda i:('RTL','00000001'))
+        a.detect(2)
+        self.assertFalse(any(d['unique'] for d in a.devices))
+        a.save({'index:0':'tv','index:1':'radio'})
+        self.assertEqual(list(a.candidates('radio')),[1])
+        a.detect(0)
+        self.assertEqual(list(a.candidates('tv')),[])
+        a.detect(2)
+        self.assertEqual(list(a.candidates('tv')),[0])
+
+    def test_assignment_change_does_not_steal_a_live_stream(self):
+        hub,devices = self.pool(2)
+        hub.settings({'serial:0':'tv','serial:1':'radio'})
+        tv = dict(self.channel,mode='TV')
+        def source(item,data,stop,publish,report):
+            publish(item['_tuner'])
+            stop.wait(5)
+        with patch('iptv.source',side_effect=source), hub.subscribe(tv) as first:
+            self.assertEqual(first.get(timeout=1),0)
+            hub.settings({'serial:0':'radio','serial:1':'tv'})
+            with hub.subscribe(tv) as second:
+                self.assertEqual(second.get(timeout=1),1)
+                self.assertFalse(hub.feeds[0].stop.is_set())
+                self.assertIsNone(hub.radio_device())
+
+    def test_busy_emby_streams_play_video_and_announce_only_on_radio(self):
+        server = self.listener(iptv.Server,iptv.Handler)
+        server.emby = '127.0.0.1'
+        self.hub.radio.tv_active = 'iptv'
+        cat = server.catalogue()
+        key = next(k for k,v in cat.items.items() if v['mode']=='NFM')
+        exe = iptv.freeview.ffmpeg()
+        with patch('iptv.PORT',server.server_port),patch('iptv.source') as capture:
+            playlist = cat.playlist(server,emby=True).decode().splitlines()
+            for kind,number in [('tv',11),('radio',key)]:
+                url = next(line for line in playlist if line.endswith(f'/{number}.ts'))
+                result = subprocess.run([exe,'-hide_banner','-analyzeduration','1000000',
+                    '-i',url,'-t','2','-map','0:1','-ac','1','-ar','8000',
+                    '-f','s16le','pipe:1','-map','0:0','-frames:v','1','-f','null','-'],
+                    capture_output=True,timeout=14,check=True)
+                size = b'1024x576' if kind=='tv' else b'960x540'
+                self.assertRegex(result.stderr,rb'Stream #0:0\[0x100\]: Video: h264[^\n]*'+size)
+                self.assertRegex(result.stderr,rb'Stream #0:1\[0x101\](?:\(und\))?: Audio: aac[^\n]*48000 Hz')
+                self.assertGreater(len(result.stdout),29000)
+                self.assertEqual(any(result.stdout),kind=='radio')
+            capture.assert_not_called()
+        self.assertFalse(self.hub.viewers)
+        self.assertFalse(self.hub.feeds)
+
     def test_secondary_can_scan_and_reopen_without_disturbing_viewer(self):
         hub,devices = self.pool(3)
         devices[0].tabs['panel'] = True
@@ -249,6 +327,73 @@ class Streaming(unittest.TestCase):
                     self.assertEqual(second.get(timeout=1),1)
             self.assertFalse(hub.feeds[2].stop.is_set())
             devices[0].exclusive.assert_not_called()
+
+    def test_cancelled_wait_never_acquires_a_released_receiver(self):
+        hub,devices = self.pool(1)
+        devices[0].tv_active = True
+        item = dict(self.channel,mode='TV')
+        cancelled = threading.Event()
+        with patch.object(hub,'choose',wraps=hub.choose) as choose, patch('iptv.source') as capture:
+            tried = threading.Event()
+            def attempt(key,total):
+                tried.set()
+                return None
+            choose.side_effect = attempt
+            viewer = threading.Thread(target=hub.play,args=(item,Mock(),cancelled.is_set))
+            viewer.start()
+            self.assertTrue(tried.wait(1))
+            with hub.lock:
+                cancelled.set()
+                devices[0].tv_active = False
+                choose.side_effect = None
+                hub.lock.notify_all()
+            viewer.join(2)
+            self.assertFalse(viewer.is_alive())
+            capture.assert_not_called()
+            self.assertFalse(hub.viewers)
+
+    def test_busy_handover_keeps_one_decodable_timeline(self):
+        # Start with a full pool. Release it only after the client receives
+        # notice packets, then decode across the splice without reconnecting.
+        hub,devices = self.pool(1)
+        exe = iptv.freeview.ffmpeg()
+        mux = subprocess.run([exe,'-loglevel','error','-f','lavfi','-i',
+            'testsrc2=size=720x576:rate=25,setsar=64/45','-f','lavfi','-i',
+            'anullsrc=r=48000:cl=stereo','-t','6','-c:v','mpeg2video','-g','12',
+            '-c:a','mp2','-mpegts_service_id','11','-f','mpegts','pipe:1'],
+            check=True,timeout=15,capture_output=True).stdout
+        cat = iptv.Catalogue(self.data)
+        def samples(item,data,stop,publish,report):
+            if item['mode']=='TV':
+                publish(mux)
+                stop.wait(10)
+            else:
+                for _ in range(100):
+                    if stop.wait(.005):
+                        return
+                    publish(bytes(1600))
+                stop.wait(10)
+        for mode in ('TV','DAB'):
+            item = next(c for c in cat.items.values() if c['mode']==mode)
+            item = dict(item,emby_radio=mode=='DAB',emby_tv=mode=='TV')
+            devices[0].tv_active = True
+            chunks = bytearray()
+            def write(chunk):
+                chunks.extend(chunk)
+                devices[0].tv_active = False
+            with patch('iptv.source',side_effect=samples) as capture, \
+                    patch.object(hub,'subscribe',side_effect=functools.partial(
+                        type(hub).subscribe,hub,timeout=0)):
+                end = time.monotonic()+2.5
+                hub.play(item,write,lambda:time.monotonic()>end)
+                self.assertEqual(capture.call_count,1)
+                self.assertEqual(capture.call_args.args[0]['hz'],item['hz'])
+                self.assertFalse(hub.viewers)
+            result = subprocess.run([exe,'-loglevel','error','-xerror','-i','pipe:0',
+                '-map','0:v','-map','0:a','-t','2','-f','framecrc','pipe:1'],
+                input=chunks,check=True,capture_output=True,timeout=10)
+            self.assertGreater(result.stdout.count(b'\n0,'),42)
+            self.assertGreater(result.stdout.count(b'\n1,'),80)
 
     def test_simultaneous_browser_signal_levels_are_separate(self):
         hub,devices = self.pool(2)

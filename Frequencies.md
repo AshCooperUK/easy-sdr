@@ -1,22 +1,24 @@
 # National presets and local signals
 
-The main panel includes **Scan groups** and **Find local**. Tap the group name to manage channels.
+The main panel includes **Scan groups** and **Find local**. Tap the group name to switch groups. To edit channels, open **Advanced settings → Manage channels and groups**.
 
 - **Scan groups** lets you tick several groups and press **Save & scan**. All populated channels in the chosen groups participate, including channels without stars. The scanner visits each saved preset in number order before moving to the next selected group. It can detect other voice calls within the current receiver window, wait for replies and resume the interrupted sweep. For continuous wide FM the preview is six seconds. During a group scan, DAB gets ten seconds per station to acquire the broadcast and start audio. An RF preview lasts about 1.4 seconds. Press **Hold** to pause or resume, and **Skip** to move on. Reopen Scan groups to resume the saved selection. A single receiver may miss calls while tuned elsewhere.
 - **Find local** uses the receiving antenna. Choose FM, DAB, civil aviation or a saved group and press **Search**. No location data is needed. **Repeat until stopped** helps with intermittent activity. Searching pauses live listening. Press **Stop search** to finish a repeated search. The list shows candidates above squelch. Tick the ones to keep, add them and press **Save & use**. Results may include interference or adjacent signals. A silent or distant station may be missed.
 - The thumbwheel skips gaps and supports groups larger than 40 presets. DAB presets and quick favourites select individual stations. The scanner uses the saved frequency and service ID to tune each one. RF only measures signal activity.
 
+**ATC** includes five regional AM presets for East Anglia. The separate **UK Aviation** group retains four national presets.
+
 **UK Marine** includes 91 presets in one group. Ship channels keep their usual numbers and the coast and marina presets start at position 89. **UK Amateur radio** includes 65 presets covering 2 m simplex, 2 m repeater outputs and 70 cm simplex. The CB groups remain separate so you can choose the appropriate channel plan and mode.
 
 ### DAB station names
 
-**Scan DAB** visits every UK block from 5A to 12D regardless of the squelch slider. It reads service names over the air, keeps the strongest copy of a service that appears more than once, and merges the results into **UK DAB Radio** automatically. Saved stations remain available if reception changes. The initial national station list comes from an over-the-air scan. Use **Scan DAB** after moving to a new area.
+**Scan DAB** visits every UK block from 5A to 12D regardless of the squelch slider. It reads service names over the air, keeps the strongest copy of a service that appears more than once, and merges the results into **UK DAB Radio** automatically. Saved stations remain available if reception changes. The initial 106 stations include national and regional services from an over-the-air scan. Use **Scan DAB** after moving to a new area.
 
 ### FM station names
 
 After the initial FM sweep, **Find local** revisits candidates to read each station's [RDS Programme Service name](https://www.rds.org.uk/pages/glossary-of-terms). The scanner uses the [57 kHz RDS signal](https://pysdr.org/content/rds) and checks the four two-character segments against the programme identifier. A complete name replaces a frequency label. Otherwise the frequency or previous label stays in place. Press **Finish now** to keep names read so far. Use **Add to UK FM Radio** and **Save & use** to keep the results. Repeating a search adds new frequencies to free slots, preserving custom names, numbers and stars.
 
-The live waterfall follows the selected channel and clears its history on a channel change.
+The live waterfall follows the selected channel and clears its history when the displayed range changes.
 
 **Listening in the UK.** Use the receiver for general reception or communications you are authorised to receive. A published frequency does not give permission to intercept private traffic. See [Ofcom's guidance on scanners](https://www.ofcom.org.uk/spectrum/radio-equipment/radio-spectrum-and-the-law?language=en) and [section 48 of the Wireless Telegraphy Act](https://www.legislation.gov.uk/ukpga/2006/36/section/48). This receive-only hobby scanner is unsuitable for safety monitoring.
 
@@ -34,4 +36,4 @@ The live waterfall follows the selected channel and clears its history on a chan
 | Business and events | [Ofcom Simple UK](https://www.ofcom.org.uk/siteassets/resources/documents/manage-your-licence/business-radio/licence-templates/business_radio_simple_uk_licence_template.pdf#page=4), selected discrete [programme making and special events talkback channels](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/interface-requirements/ir-2038---978-mhz-update.pdf#page=9) and [VHF microphone frequencies](https://www.ofcom.org.uk/spectrum/radio-equipment/licence-exempt?language=en). Actual assignments and transmission formats vary. |
 | Emergency services and land SAR | [Ofcom distress and search and rescue table](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/spectrum-information/frequency-allocation-table/fat-frequencies-distress-safety.pdf). The 86.30625-86.31875 MHz allocation has one midpoint at 86.31250 MHz. A separate numbered RF group covers the [published 380-385 and 390-395 MHz allocations](https://www.ofcom.org.uk/siteassets/resources/documents/spectrum/spectrum-information/frequency-allocation-table/fat-emergency-services.pdf#page=3) in 500 kHz views. It measures energy with no service identification, traffic decoding or speech. |
 
-The waterfall is centred on the tuned frequency. Its span is 12.5 kHz for AM/NFM, 200 kHz for WFM, 500 kHz for RF and the central 1 MHz for DAB. Dark areas are unmonitored while the receiver is elsewhere. DAB and RF readings use different signal metrics from voice and should only be compared within the same mode.
+The waterfall defaults to the full capture (1 MHz for analogue and RF, 2.048 MHz when decoding DAB). Tap its frequency scale to switch to a close-up centred on the tuned frequency. The close-up span is 12.5 kHz for AM/NFM, 200 kHz for WFM, 500 kHz for RF and the central 1 MHz for DAB. Dark areas are unmonitored while the receiver is elsewhere. DAB and RF readings use different signal metrics from voice and should only be compared within the same mode.

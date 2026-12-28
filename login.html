@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Easy SDR</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#11191d radial-gradient(#22333a 1px,transparent 1px) 0 0/16px 16px;color:#ecf6fa;font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100svh;padding:16px;color-scheme:dark}
+main{width:min(100%,550px);min-width:0;border:1px solid #41535c;border-radius:20px;background:#202b32;padding:clamp(20px,5vw,32px);box-shadow:0 5px #12191e}
+header{display:flex;gap:10px;align-items:center;color:#93e6c4;font:700 13px monospace;letter-spacing:1px}
+h1{font-size:25px;margin:21px 0 16px;letter-spacing:-.5px}
+label,h2{font-weight:650;font-size:15px}
+input,button,code{border-radius:10px;border:1px solid #40505b;padding:12px;width:100%;display:block}
+input,code{margin:6px 0 12px;background:#101a20;color:#edfaff;font-size:16px}
+input:focus-visible,button:focus-visible{outline:2px solid #8fe5be;outline-offset:2px}
+button{background:#8fe5be;color:#08291f;font:650 16px system-ui;cursor:pointer}
+button:hover{background:#abf5d5}
+button:disabled{opacity:.6}
+section{margin-top:23px;padding-top:19px;border-top:1px solid #394951}
+h2,p{margin:0 0 7px}
+p{font-size:14px;color:#bfd0da}
+p:last-child{margin:0}
+code{color:#94e8c9;font-size:14px;overflow-wrap:anywhere;user-select:all}
+#error{color:#ffb7a8;margin-top:8px}
+#error:empty{display:none}
+</style>
+</head>
+<body>
+<main>
+<header><svg width="32" height="24" viewBox="0 0 32 24" aria-hidden="true"><path d="M2 11v2m5-6v10m6-15v20m6-17v14m6-11v8m5-5v2" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>EASY SDR</header>
+<h1>Sign in to Easy SDR</h1>
+<form id="signIn" method="post">
+  <label for="secret">Password or admin token</label>
+  <input id="secret" type="password" autocomplete="current-password" maxlength="256" required autofocus>
+  <button type="submit">Sign in</button>
+  <p id="error" role="alert"></p>
+</form>
+<section>
+  <h2>First sign-in or forgotten password?</h2>
+  <p>Run this command on your Docker host and paste the token above.</p>
+  <code>docker exec easy-sdr cat /data/admin-token</code>
+  <p>After signing in, open <strong>Advanced settings → Password</strong> to set or replace your password.</p>
+</section>
+</main>
+<script src="/account.js"></script>
+</body>
+</html>

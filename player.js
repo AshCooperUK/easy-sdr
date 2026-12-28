@@ -3,9 +3,16 @@
 const RATE = 25000, BLOCK = 800, FADE = 125, SIZE = 16384, MASK = SIZE-1;
 const TARGET = 3.5*BLOCK;
 
-class RadioPlayer extends AudioWorkletProcessor {
-  constructor() {
+// Plain HTTP on a home network may lack AudioWorklet. Both paths use
+// the same PCM queue, resampler and channel-change fades.
+const worklet = typeof AudioWorkletProcessor!=="undefined";
+const BaseProcessor = worklet ? AudioWorkletProcessor : class {
+  constructor() { this.port={postMessage:data=>this.port.onmessage({data})}; }
+};
+class RadioPlayer extends BaseProcessor {
+  constructor(rate) {
     super();
+    this.rate=worklet ? sampleRate : rate;
     this.ring = new Float32Array(SIZE);
     this.read = this.write = 0;
     this.running = this.open = false;
@@ -62,7 +69,7 @@ class RadioPlayer extends AudioWorkletProcessor {
     // of the packet-to-packet timing jitter by smoothing the correction.
     const correction=Math.max(-.003,Math.min(.003,(queued-TARGET)*.000002));
     this.speed+=(1+correction-this.speed)*.004;
-    const step=RATE/sampleRate*this.speed;
+    const step=RATE/this.rate*this.speed;
     for(let i=0;i<out.length;i++) {
       const end=Math.min(this.releaseEnd,this.write);
       const left=end-this.read;
@@ -82,4 +89,14 @@ class RadioPlayer extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("radio-player",RadioPlayer);
+if(worklet) registerProcessor("radio-player",RadioPlayer);
+else globalThis.createLocalRadioPlayer=context=>{
+  const processor=new RadioPlayer(context.sampleRate);
+  const node=context.createScriptProcessor(1024,0,1);
+  node.onaudioprocess=event=>{
+    const out=event.outputBuffer.getChannelData(0);
+    out.fill(0);
+    processor.process([],[[out]]);
+  };
+  return {port:processor.port,connect:output=>node.connect(output)};
+};

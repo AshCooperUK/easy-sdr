@@ -67,3 +67,23 @@ for(const rate of [44100,48000]) {
   assert(peakStep<.02,"abrupt squelch or channel change: "+peakStep);
   console.log(rate+" Hz, switches and squelch, largest step:",peakStep.toFixed(4));
 }
+
+// A non-secure LAN origin cannot rely on AudioWorklet. Exercise the same
+// player through the fallback callback and its message-compatible port.
+{
+  const scope={};
+  vm.runInNewContext(fs.readFileSync(__dirname+"/player.js","utf8"),scope);
+  const node={connect:()=>{}};
+  const p=scope.createLocalRadioPlayer({sampleRate:48000,createScriptProcessor:()=>node});
+  const data=new Float32Array(1024);
+  const render=()=>node.onaudioprocess({outputBuffer:{getChannelData:()=>data}});
+  for(let i=0;i<5;i++) p.port.postMessage(new Int16Array(800).fill(12000));
+  render();
+  assert(data.some(x=>x>0.25));
+  p.port.postMessage("flush");
+  render();
+  assert.equal(data.at(-1),0);
+  render();
+  assert(!data.some(Boolean));
+  console.log("Local HTTP audio and flush passed");
+}

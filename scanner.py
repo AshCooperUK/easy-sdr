@@ -11,11 +11,13 @@ import logging
 import os
 import json
 import queue
+import re
 import sys
 import threading
 import time
 import urllib.request
 import webbrowser
+import web_account
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -24,8 +26,7 @@ if sys.platform=='win32':
 from websockets.sync.server import serve
 from websockets.exceptions import ConnectionClosed
 from receiver import capture, DEFAULT_PLAN
-from preset_store import PresetStore
-from national import groups as national_groups
+from national import open_store
 
 CONTAINER = os.getenv('SCANNER_CONTAINER') == '1'
 BRIDGE = '--helper' in sys.argv
@@ -38,6 +39,29 @@ ORIGINS = ['http://127.0.0.1:8080', 'http://127.0.0.1:18085'] if BRIDGE else [UR
 READY = 'Easy SDR 4 ' + ('helper' if BRIDGE else 'docker' if CONTAINER else 'windows' if EXTERNAL else 'local')
 STREAM = '127.0.0.1:8787' if EXTERNAL else HOST
 DATA = ROOT/'.scanner-data'
+
+def dashboard_origins(public, lan):
+    # These are browser origins. The proxy can talk HTTP to both backends.
+    origins = {}
+    hosts = [(public,'https')]
+    if lan:
+        hosts.extend((name.strip(),'http') for name in lan.split(','))
+    for host, scheme in hosts:
+        if not host:
+            continue
+        if (host.lower() in (HOST,*origins) or
+                not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.-]*(?::[0-9]{1,5})?',host)):
+            raise ValueError('Use distinct dashboard hostnames with optional ports, without a scheme or path.')
+        origins[host.lower()] = scheme+'://'+host.lower()
+    return origins
+
+
+DASHBOARDS = dashboard_origins(os.getenv('SCANNER_PUBLIC_HOST'),os.getenv('SCANNER_LAN_HOST')) if CONTAINER else {}
+ACCOUNT = None
+if DASHBOARDS:
+    if EXTERNAL or BRIDGE:
+        raise ValueError('The LAN dashboard requires a direct receiver.')
+    ORIGINS.extend(DASHBOARDS.values())
 
 
 def page(demo=False):
@@ -55,10 +79,53 @@ def page(demo=False):
     return markup + manager + tv + f'<script src="/presets.js"></script><script src="/search.js"></script><script src="/recording.js"></script><script src="/live.js" data-stream="{STREAM}"></script><script src="/freeview.js"></script></body></html>'
 
 
+def local_redirect(host, path):
+    # Only redirect entry pages. Never trust an alias as an account or socket
+    # origin and never use the supplied Host as the redirect destination.
+    if BRIDGE or path not in ('/', '/check', '/demo'):
+        return None
+    name, _, port = host.partition(':')
+    if not name or len(name)>253 or not any(c.isalpha() for c in name):
+        return None
+    if '.' in name and not name.endswith(('.local','.lan','.home','.home.arpa',
+                                          '.unifi','.internal','.localdomain','.localhost')):
+        return None
+    if not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part)
+               for part in name.split('.')):
+        return None
+    targets = DASHBOARDS.items() if DASHBOARDS else [(HOST,URL)]
+    for address, origin in targets:
+        if origin.startswith('http://') and (address.partition(':')[2] or '80')==(port or '80'):
+            return origin+path
+    return None
+
+
 def request(conn, req):
-    if req.headers.get('Host') != HOST:
+    host = req.headers.get('Host','').lower()
+    dashboard = DASHBOARDS.get(host)
+    if host != HOST and not dashboard:
+        target = local_redirect(host,req.path)
+        if target and 'Upgrade' not in req.headers:
+            response = conn.respond(302,'Opening Easy SDR')
+            response.headers['Location'] = target
+            response.headers['Cache-Control'] = 'no-store'
+            return response
         return conn.respond(403, 'Local access only')
-    if (not EXTERNAL and req.path in ('/home-tv','/remote-record')) or (not BRIDGE and req.path=='/record'):
+    if DASHBOARDS:
+        origin = dashboard or URL
+        if req.headers.get('Origin',origin)!=origin:
+            return conn.respond(403,'Invalid origin')
+        if req.path not in ('/ready','/account.js') and not ACCOUNT.valid(ACCOUNT.cookie(req.headers)):
+            if req.path not in ('/','/check','/demo'):
+                return conn.respond(401,'Sign in required')
+            response = conn.respond(200,(ROOT/'login.html').read_text(encoding='utf8'))
+            del response.headers['Content-Type']
+            response.headers['Content-Type'] = 'text/html; charset=utf-8'
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Content-Security-Policy'] = ("default-src 'none'; script-src 'self'; "
+                "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            return response
+    if (not EXTERNAL and req.path in ('/home-tv','/remote-record','/receivers')) or (not BRIDGE and req.path=='/record'):
         if req.headers.get('Origin') not in ORIGINS:
             return conn.respond(403,'Local app only')
         return None
@@ -70,6 +137,10 @@ def request(conn, req):
         return conn.respond(404, 'Receiver helper only')
     elif req.path == '/':
         body, mime = page(), 'text/html'
+        if DASHBOARDS:
+            body = body.replace('</body>','<script src="/account.js"></script></body>')
+    elif DASHBOARDS and req.path=='/account.js':
+        body, mime = (ROOT/'account.js').read_text(encoding='utf8'),'text/javascript'
     elif req.path == '/radio-now':
         titles = radio_guide.now_playing(DATA,iptv.Catalogue(DATA).items.values())
         body, mime = json.dumps(titles), 'application/json'
@@ -87,13 +158,16 @@ def request(conn, req):
         return conn.respond(204, '')
     else:
         return conn.respond(404, 'Not found')
+    if dashboard and mime=='text/html':
+        body = body.replace(f'data-stream="{STREAM}"',f'data-stream="{host}"')
     response = conn.respond(200, body)
     del response.headers['Content-Type']
     response.headers['Content-Type'] = mime + '; charset=utf-8'
     response.headers['Cache-Control'] = 'no-store'
+    endpoints = dashboard.replace('http','ws',1) if dashboard else f'ws://{HOST} ws://{STREAM}'
     response.headers['Content-Security-Policy'] = (
         "default-src 'none'; media-src blob:; script-src 'self'; style-src 'unsafe-inline'; "
-        f"connect-src 'self' ws://{HOST} ws://{STREAM}; frame-ancestors 'none'; base-uri 'none'")
+        f"connect-src 'self' {endpoints}; frame-ancestors 'none'; base-uri 'none'")
     return response
 
 
@@ -137,8 +211,11 @@ class Radio:
 
     def __init__(self, source=None, data=DATA, index=0):
         self.data = data
+        self.index = index
         self.others = {}
-        self.source = source or partial(capture, gain_request=self.current_gain, report_gain=self.report_gain,
+        self.wide_tabs = set()
+        self.source = source or partial(capture, wide_requested=lambda:bool(self.wide_tabs),
+                                        gain_request=self.current_gain, report_gain=self.report_gain,
                                         device_index=index)
         self.gain_requests = {}
         self.gain_status = None
@@ -156,7 +233,12 @@ class Radio:
         with self.lock:
             if index not in self.others:
                 self.others[index] = Radio(data=self.data,index=index)
+                self.others[index].remote = self.remote
             return self.others[index]
+
+    @property
+    def recording_tab(self):
+        return self.remote.tab if self.remote and self.remote.radio is self else None
 
     def streaming(self):
         with self.lock:
@@ -166,15 +248,15 @@ class Radio:
         with self.lock:
             if self.tv_active or not self.tabs:
                 return None
-            if self.remote and self.remote.tab:
-                return self.tabs[self.remote.tab]
+            if self.recording_tab:
+                return self.tabs[self.recording_tab]
             return next((p for p in reversed(self.tabs.values()) if p),DEFAULT_PLAN)
 
     def current_gain(self):
         # The browser controlling the current receiver window owns its gain.
         with self.lock:
-            if self.remote and self.remote.tab:
-                return self.gain_requests.get(self.remote.tab)
+            if self.recording_tab:
+                return self.gain_requests.get(self.recording_tab)
             for tab, plan in reversed(self.tabs.items()):
                 if plan:
                     return self.gain_requests.get(tab)
@@ -185,7 +267,7 @@ class Radio:
             self.gain_status = 'gain:'+json.dumps(dict(steps=control.gains, applied=control.setting,
                 manual=control.manual is not None and bool(control.gains)))
 
-    def broadcast(self, message):
+    def broadcast(self, message, spectrum=None):
         with self.lock:
             if not self.tabs:
                 return False
@@ -193,7 +275,7 @@ class Radio:
                 if tab.full():
                     with contextlib.suppress(queue.Empty):
                         tab.get_nowait()
-                tab.put_nowait(message)
+                tab.put_nowait((*message,spectrum) if spectrum is not None and tab in self.wide_tabs else message)
             return True
 
     def run(self):
@@ -223,18 +305,19 @@ class Radio:
                 return False
             self.capturing = True
         try:
-            return freeview.refresh_guide(data,interrupted)
+            return freeview.refresh_guide(data,interrupted,device_index=self.index)
         finally:
             with self.lock:
                 self.capturing = False
                 self.lock.notify_all()
 
-    def guide_loop(self, data, stopping):
+    def guide_loop(self, data, stopping, sharing=None):
         delay = 30
         while not stopping.wait(delay):
             delay = 60
             try:
-                if self.refresh_guide(data,stopping):
+                target = sharing.hub.guide_device() if sharing else self
+                if target and target.refresh_guide(data,stopping):
                     delay = 30*60
             except Exception as error:
                 logging.info('Freeview guide refresh deferred: %s',error)
@@ -289,14 +372,16 @@ class Radio:
         # browser can send many stations, of which only the last is relevant.
         # Bound the work so a busy client cannot starve outgoing radio data.
         request = None
-        monitor = gain = None
+        monitor = gain = wide = None
         gain_changed = False
         for _ in range(64):
             try:
                 control = socket.recv(timeout=0)
             except TimeoutError:
                 break
-            if control in ('monitor', 'squelch'):
+            if control in ('waterfall:wide','waterfall:off'):
+                wide = control=='waterfall:wide'
+            elif control in ('monitor', 'squelch'):
                 monitor = control == 'monitor'
             elif isinstance(control,str) and control.startswith('gain:'):
                 try:
@@ -310,6 +395,8 @@ class Radio:
                 except ValueError:
                     raise ValueError('Invalid preset frequencies') from None
         with self.lock:
+            if wide is not None:
+                (self.wide_tabs.add if wide else self.wide_tabs.discard)(tab)
             if monitor is not None:
                 (self.monitors.add if monitor else self.monitors.discard)(tab)
             if gain_changed:
@@ -319,7 +406,7 @@ class Radio:
                 self.tabs[tab] = request
         return request, gain_changed
 
-    def handle(self, socket, tab=None):
+    def handle(self, socket, tab=None, allowed=lambda:True):
         if tab is None:
             tab = queue.Queue(maxsize=5)
             with self.lock:
@@ -330,12 +417,15 @@ class Radio:
         requested = None
         try:
             while True:
+                if not allowed():
+                    socket.close(1012,'Receiver assignments changed')
+                    return
                 try:
                     message = tab.get(timeout=3)
                 except queue.Empty:
                     message = str(self.tv_active)+':pause' if self.tv_active else 'Waiting for the USB receiver…'
                 if isinstance(message,tuple):
-                    plan, data = message
+                    plan, data = message[:2]
                     if plan == (requested or DEFAULT_PLAN):
                         status = self.gain_status
                         if tab in self.gain_requests and status and status != last_gain:
@@ -345,7 +435,9 @@ class Radio:
                             socket.send('tuned:'+json.dumps(plan,separators=(',',':')))
                             acknowledged = plan
                         socket.send(data)
-                    elif requested and acknowledged != 'busy' and plan == self.current_plan() and not self.remote.tab:
+                        if len(message)==3 and tab in self.wide_tabs:
+                            socket.send(message[2])
+                    elif requested and acknowledged != 'busy' and plan == self.current_plan() and not self.recording_tab:
                         socket.send('Another tab is using the receiver. Select a channel to resume.')
                         acknowledged = 'busy'
                 else:
@@ -365,6 +457,7 @@ class Radio:
             pass
         finally:
             with self.lock:
+                self.wide_tabs.discard(tab)
                 self.monitors.discard(tab)
                 self.tabs.pop(tab,None)
                 self.gain_requests.pop(tab,None)
@@ -415,6 +508,7 @@ def stop_marker():
 
 
 def main():
+    global ACCOUNT
     initial = stop_marker()
     launch = '--open' in sys.argv
     if already_running():
@@ -422,10 +516,13 @@ def main():
             webbrowser.open(URL)
         return
     logging.getLogger('websockets.server').setLevel(logging.CRITICAL)
+    store = None if BRIDGE else open_store(DATA/'presets.json')
     radio = None if EXTERNAL else Radio()
     sharing = iptv.Sharing(radio,DATA) if radio else None
-    store = None if BRIDGE else PresetStore(DATA/'presets.json',national_groups)
     active,lock,stopping = set(),threading.Lock(),threading.Event()
+    if DASHBOARDS:
+        ACCOUNT = web_account.Account(Path('/data'),ORIGINS)
+        accounts = web_account.start(ACCOUNT,ADDRESS,active,lock,stopping)
     def handle(socket):
         with lock:
             if stopping.is_set():
@@ -437,7 +534,22 @@ def main():
             elif socket.request.path=='/record':
                 recording.session(socket, DATA)
             elif socket.request.path=='/remote-record':
-                radio.remote.handle(socket)
+                radio.remote.handle(socket,sharing.configure_record)
+            elif socket.request.path=='/receivers':
+                for action in socket:
+                    try:
+                        if not isinstance(action,str) or len(action)>65536:
+                            raise ValueError
+                        changes = None if action=='status' else json.loads(action)
+                        if action!='status' and not isinstance(changes,dict):
+                            raise ValueError
+                        with sharing.lock:
+                            reply = sharing.hub.settings(changes)
+                    except ValueError:
+                        reply = dict(error='Check connected receivers and reopen Advanced settings.')
+                    except OSError:
+                        reply = dict(error='Unable to save receiver assignments. Check storage permissions.')
+                    socket.send(json.dumps(reply))
             elif socket.request.path=='/home-tv':
                 for action in socket:
                     if isinstance(action,str) and action.startswith('emby:') and len(action)<32:
@@ -453,7 +565,11 @@ def main():
             elif socket.request.path=='/freeview':
                 freeview.session(socket,DATA/'freeview.json',sharing.hub)
             elif socket.request.path=='/probe':
-                radio.probe(socket)
+                target = sharing.hub.radio_device()
+                if target:
+                    target.probe(socket)
+                else:
+                    socket.send('No free radio receiver. Check SDR assignments in Advanced settings.')
             else:
                 sharing.hub.panel(socket)
         finally:
@@ -463,7 +579,7 @@ def main():
                origins=ORIGINS, compression=None, max_size=4*1024*1024,
                ping_interval=10, ping_timeout=10, close_timeout=1) as server:
         if radio:
-            guide_worker = threading.Thread(target=radio.guide_loop,args=(DATA,stopping),daemon=True)
+            guide_worker = threading.Thread(target=radio.guide_loop,args=(DATA,stopping,sharing),daemon=True)
             guide_worker.start()
             art_worker = None
             radio_guide_worker = None
@@ -483,6 +599,9 @@ def main():
             server.serve_forever()
         finally:
             stopping.set()
+            if DASHBOARDS:
+                accounts.shutdown()
+                accounts.server_close()
             if radio:
                 radio.remote.stop()
                 guide_worker.join(timeout=3)

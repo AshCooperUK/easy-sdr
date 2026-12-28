@@ -6,7 +6,7 @@ function probe(id,url,request,expected,success,failure) {
   text.textContent="Checking…";
   text.className="";
   return new Promise(resolve=>{
-    const ws=new WebSocket("ws://"+url);
+    const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+url);
     const timer=setTimeout(()=>finish(false,failure),9500);
     function finish(ok,message) {
       clearTimeout(timer);

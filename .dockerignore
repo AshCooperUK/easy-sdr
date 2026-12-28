@@ -3,6 +3,11 @@
 !requirements.txt
 !scanner.py
 !iptv.py
+!tuners.py
+!web_account.py
+!login.html
+!account.js
+!receiver-busy.mp4
 !programme.py
 !freeview_art.py
 !radio_guide.py

@@ -91,11 +91,45 @@ def groups():
                    for i in range(count)])
     add('ISS · Amateur downlinks',[channel(145800000,'ISS voice'),channel(437800000,'ISS repeater')])
 
-    # Find local scans the full grid and replaces this initial tuning point.
-    add('UK FM Radio',[channel(87500000,'Band start','WFM')])
-    # National stations decoded over the air. A local scan finds regional
-    # services and updates service frequencies for the receiver's location.
+    # Starter stations include regional services. Find local updates reception for each installation.
+    add('UK FM Radio',[channel(hz,name,'WFM') for name,hz in [
+        ('88.8 FM', 88800000),
+        ('BBC R2', 89700000),
+        ('BBC R3', 91900000),
+        ('BBC R4', 94100000),
+        ('BBC Nrfk', 95100000),
+        ('95.6 FM', 95600000),
+        ('96.2 FM', 96200000),
+        ('98.3 FM', 98300000),
+        ('BBC R1', 99300000),
+        ('99.9 FM', 99900000),
+        ('Classic', 101500000),
+        ('Heart', 102400000),
+        ('Grt Hits', 103200000),
+        ('104.4 FM', 104400000),
+        ('106.1 FM', 106100000),
+        ('106.4 FM', 106400000),
+        ('87.9 FM', 87900000),
+        ('90.1 FM', 90100000),
+        ('90.9 FM', 90900000),
+        ('91.1 FM', 91100000),
+        ('92.1 FM', 92100000),
+        ('92.7 FM', 92700000),
+        ('92.9 FM', 92900000),
+        ('93.1 FM', 93100000),
+        ('94.9 FM', 94900000),
+        ('96.7 FM', 96700000),
+        ('97.1 FM', 97100000),
+        ('97.5 FM', 97500000),
+        ('98.1 FM', 98100000),
+        ('100.5 FM', 100500000),
+        ('104.5 FM', 104500000),
+        ('105.1 FM', 105100000),
+        ('105.5 FM', 105500000),
+        ('107.5 FM', 107500000),
+    ]])
     add('UK DAB Radio',[dict(channel(hz,name,'DAB'),sid=sid) for name,hz,sid in [
+        ('Absolute 00s', 211648000, 52673),
         ('Absolute 80s', 216928000, 51416),
         ('Absolute 90s', 216928000, 51906),
         ('Absolute Country', 216928000, 52455),
@@ -114,36 +148,55 @@ def groups():
         ('BBC Radio5Live', 225648000, 49701),
         ('BBC Radio5SX', 225648000, 49704),
         ('BBC Radio6Music', 225648000, 49707),
+        ('BBCRadioNorfolk', 211648000, 51505),
+        ('BBC Suffolk', 213360000, 51761),
         ('BBC WorldService', 225648000, 49720),
         ('BFBS UK', 216928000, 50656),
         ('Boom Radio UK', 216928000, 50671),
+        ('Broadland', 211648000, 50261),
         ('Capital Anthems', 216928000, 51964),
+        ('Capital Chill', 211648000, 50422),
         ('Capital DANCE', 222064000, 51693),
         ('Capital UK', 222064000, 50650),
         ('Capital XTRA', 222064000, 50043),
         ('CapXTRA Reloaded', 216928000, 52457),
         ('Classic FM', 222064000, 49825),
+        ('ClassicFM Calm', 211648000, 51967),
         ('Fix Radio', 216928000, 52698),
+        ('Fun Kids', 213360000, 53208),
         ('GB News Radio', 222064000, 50416),
+        ('GenX Suffolk', 213360000, 50932),
         ('Gold Radio UK', 222064000, 52968),
+        ('Grt Hits Norfolk', 211648000, 52197),
         ('Grt Hits Rad 60s', 216928000, 53242),
         ('Grt Hits Rad 70s', 222064000, 49731),
         ('Grt Hits Rad 80s', 222064000, 49732),
+        ('Grt Hits Suffolk', 213360000, 52973),
         ('Heart 00s', 222064000, 51699),
+        ('Heart 10s', 211648000, 51966),
         ('Heart 70s', 222064000, 51945),
         ('Heart 80s', 222064000, 49628),
         ('Heart 90s', 222064000, 52201),
         ('Heart Dance', 222064000, 53224),
+        ('Heart Love', 211648000, 52474),
+        ('Heart Musicals', 211648000, 52473),
+        ('Heart Norfolk', 211648000, 50028),
+        ('Heart Suffolk', 213360000, 50540),
         ('Heart UK', 222064000, 53201),
         ('Heart Xmas', 222064000, 50413),
         ('Hits Radio 00s', 222064000, 49734),
         ('Hits Radio 90s', 222064000, 49733),
         ('Hits Radio Chil', 216928000, 52966),
+        ('Hits Radio Nflk', 211648000, 51682),
+        ('Hits Radio Pride', 211648000, 51948),
+        ('Hits Radio Suflk', 213360000, 52223),
         ('Jazz FM', 216928000, 51927),
         ('Kerrang!', 216928000, 50895),
         ('KISS', 222064000, 50624),
+        ('KISS DANCE', 211648000, 52723),
         ('KISSTORY', 222064000, 53222),
         ('KISSTORY R&B', 216928000, 53241),
+        ('KISS XTRA', 211648000, 52689),
         ('LBC', 222064000, 49346),
         ('LBC News', 222064000, 51434),
         ('Magic Classical', 216928000, 52710),
@@ -152,14 +205,25 @@ def groups():
         ('Magic Soul', 216928000, 50137),
         ('Magic Xmas', 222064000, 49375),
         ('Mellow Magic', 216928000, 50648),
+        ('Nation 70s', 213360000, 49901),
+        ('Nation 80s', 211648000, 49903),
+        ('Nation 90s', 213360000, 49914),
+        ('Nation Suffolk', 213360000, 51683),
         ('Planet Rock', 216928000, 51160),
-        ('Premier Praise', 216928000, 52696),
         ('PremierChristian', 216928000, 52440),
+        ('Premier Praise', 216928000, 52696),
         ('Radio X', 222064000, 50381),
+        ('Radio X 90s', 211648000, 52477),
+        ('Radio X Chilled', 211648000, 52478),
         ('Radio X Class Rk', 216928000, 50678),
+        ('Smooth 70s', 211648000, 52476),
         ('Smooth 80s', 216928000, 51963),
         ('Smooth Chill', 222064000, 51691),
+        ('Smooth Country', 211648000, 52713),
+        ('Smooth Norfolk', 211648000, 51666),
         ('Smooth Relax', 222064000, 50427),
+        ('Smooth Soul', 211648000, 52475),
+        ('Smooth Suffolk', 213360000, 50906),
         ('Smooth UK', 222064000, 50880),
         ('Sunrise Radio UK', 216928000, 51672),
         ('Talk', 216928000, 51947),
@@ -188,7 +252,22 @@ def groups():
         for base in (380,390) for i in range(10)])
     add('UK Military · Air guard',[channel(243000000,'Military air guard','AM')])
     add('UK Land Search & Rescue',[channel(86312500,'Land SAR · 86.31250')])
+    add('ATC',[channel(hz,name,'AM') for name,hz in [
+        ('Anglia Radar', 125275000),
+        ('Norfolk Radar / LARS & Approach', 119355000),
+        ('Norfolk Director', 128330000),
+        ('Norfolk Tower', 124255000),
+        ('Norfolk ATIS', 128630000),
+    ]])
     return consolidate(result)
+
+
+def open_store(path):
+    """Make the initial library available to streaming before any browser connects."""
+    store = PresetStore(path,groups)
+    if not store.path.exists():
+        store.transaction(dict(action='join'))
+    return store
 
 
 if __name__=='__main__':
@@ -207,4 +286,4 @@ if __name__=='__main__':
             json.dump(dict(version=2,groups=validate_groups(old['groups'])),out,indent=2,ensure_ascii=False)
         print('Backup:',backup)
     state,_=store.transaction(dict(action='save',groups=defaults,revision=revision))
-    print(len(state['groups']),'groups,',sum(len(g['channels']) for g in defaults),'presets')
+    print(len(state['groups']),'groups,',sum(bool(c) for g in defaults for c in g['channels']),'presets')

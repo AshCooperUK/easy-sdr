@@ -100,12 +100,14 @@ class TestGuide(unittest.TestCase):
 
     def test_idle_guide_yields_to_viewers_and_retries(self):
         radio = Radio.__new__(Radio)
+        radio.index = 2
         radio.lock = threading.Condition()
         radio.tabs = {}
         radio.tv_active = radio.capturing = False
         stop = threading.Event()
         started = threading.Event()
-        def collect(data,interrupted):
+        def collect(data,interrupted,device_index):
+            self.assertEqual(device_index,2)
             started.set()
             with radio.lock:
                 radio.lock.wait_for(interrupted,timeout=1)

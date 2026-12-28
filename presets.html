@@ -2,16 +2,61 @@
 #waterfall .traceScale {background:#07182b;color:#c9dced;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:6px 10px;font:600 12px Consolas,monospace}
 #waterfall .traceScale span:nth-child(2) {color:#97f7dd}
 #waterfall .traceScale span:last-child {text-align:right}
-#waterfall canvas {height:clamp(95px,18cqw,135px)}
+
 @container (max-width:400px) {
   #waterfall .traceScale {font-size:11px;padding-inline:5px}
+}
+#waterfall button.traceScale {width:100%;min-height:34px;border:0;box-shadow:none;border-radius:0;text-align:left}
+#waterfall .traceScale span:nth-child(2) {display:flex;gap:6px;align-items:center}
+#waterfall .traceScale span:nth-child(2)::after {content:"+";border:1px solid #89ecc080;border-radius:5px;display:grid;place-items:center;width:16px;height:16px;font-size:14px}
+#waterfall .traceScale.zoomed span:nth-child(2)::after {content:"−"}
+.tracePlot {position:relative;display:block;overflow:hidden;width:100%;padding:0;border:0;border-radius:0;background:#081625;box-shadow:none;cursor:crosshair;user-select:none;outline-offset:-3px}
+#waterfall .tracePlot {touch-action:pan-y}
+.tracePlot canvas {transform-origin:left center}
+.tracePlot i {z-index:1}
+.traceCursor {z-index:2}
+.tracePlot:active {transform:none}
+.tracePlot:focus-visible {outline-offset:-3px}
+.traceGuides,.traceCursor {position:absolute;inset:0;pointer-events:none}
+#waterfall .tracePlot {height:clamp(95px,18cqw,135px);background:#07182b;--tag-height:0px}
+#waterfall .tracePlot.hasGuides {--tag-height:13px;padding-top:var(--tag-height)}
+#waterfall canvas {height:100%}
+.traceGuides span {position:absolute;top:var(--tag-height);bottom:0;width:1px;background:#ffed00}
+.traceGuides b {
+  position:absolute;top:calc(-1 * var(--tag-height));height:var(--tag-height);
+  font:700 10px/13px Arial,sans-serif;color:#101205;background:#ffed00;
+  padding:0 3px;text-align:center;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+  pointer-events:auto;cursor:pointer
+}
+.traceGuides b:hover {background:#fff79a}
+.tracePlot .traceCursor {top:var(--tag-height)}
+
+.traceCursor {right:auto;border-left:1px dashed #e6ffffa6}
+.traceCursor span {position:absolute;top:7px;left:5px;white-space:nowrap;text-overflow:ellipsis;max-width:min(340px,44cqw);overflow:hidden;border-radius:5px;padding:4px 6px;background:#03101eed;color:#d3fcf4;font:600 12px Consolas,monospace}
+.traceCursor.reverse span {left:auto;right:5px}
+@container(max-width:500px) {
+  .traceCursor span {font-size:10px}
+}
+.tracePlot i {position:absolute;top:var(--tag-height);bottom:0;width:1px;background:#fff;box-shadow:0 0 2px #0009;pointer-events:none}
+.tracePlot i::before {content:"";position:absolute;left:-5px;border:6px solid transparent;border-top:8px solid #9fffe4}
+@container(max-width:355px) {
+  #waterfall button.traceScale {font-size:10px;padding-inline:5px;letter-spacing:-.3px}
 }
 #connectionHelp {margin:0 0 12px;font-size:14px}
 #connectionHelp button {padding:5px 13px;min-height:36px;font-size:14px;margin-right:5px}
 #connectionHelp a {color:var(--action)}
-#bank {cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#bank:hover,#bank:focus-visible {text-decoration:underline;text-underline-offset:3px}
-#bank:focus-visible {outline:2px solid var(--lit)}
+#bank {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#groupPicker {max-width:100%}
+#groupPicker,#modePicker {gap:8px}
+#modePicker {flex:none;margin-left:5px;padding-left:13px;border-left:1px solid #89ecc065}
+#mode {margin-left:auto}
+@container(max-width:420px) {
+  #modePicker {margin-left:0;padding-left:8px}
+  #groupPicker,#modePicker {gap:5px}
+}
+:is(#groupPicker,#modePicker)::after {width:7px;height:7px;margin-top:-4px}
+:is(#groupPicker,#modePicker) select {inset:-7px 0;height:calc(100% + 14px);font-size:16px;color:var(--ink);background:var(--key)}
+:is(#groupPicker,#modePicker) option {color:var(--ink);background:var(--key)}
 #mode,#meter {flex-shrink:0}
 #dabStation {flex:1;min-width:0;max-width:100%;text-overflow:ellipsis;background:transparent;color:inherit;
   line-height:1.12;font-family:inherit;font-weight:650;font-size:clamp(21px,5.6cqw,44px);
@@ -20,7 +65,7 @@
 #dabStation:focus-visible {outline:2px solid var(--lit)}
 #channel {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screen {grid-template-columns:minmax(0,1fr)}
-.actions {grid-template-columns:1.14fr 1.36fr 1.16fr .9fr .9fr}
+.actions {grid-template-columns:1.14fr 1.36fr .9fr .9fr}
 .actions button {font-size:clamp(14px,2.35cqw,18px)}
 #hold[aria-pressed=true] {background:var(--lit);border-color:var(--lit);color:#092920}
 #fineTune {border:1px solid #89ecc080;background:none;color:var(--lit);min-height:32px;font-size:13px;padding:4px 10px;border-radius:8px;box-shadow:none}
@@ -39,9 +84,7 @@
   #fineTune {font-size:12px;padding:4px 7px}
 }
 @container (max-width:540px) {
-  .actions {gap:7px 5px;grid-template-columns:repeat(6,minmax(0,1fr))}
-  .actions button {grid-column:span 2}
-  .actions #hold,.actions #skip {grid-column:span 3}
+  .actions {gap:7px 5px;grid-template-columns:repeat(2,minmax(0,1fr))}
   .actions button {font-size:clamp(13px,3.6cqw,16px);line-height:1.12;text-wrap:balance}
 }
 #presets {margin-top:14px}
@@ -78,31 +121,58 @@
 .controlDialog input,.controlDialog select {background:var(--key);color:var(--ink);border:1px solid var(--edge);min-height:46px;font-size:16px;border-radius:10px;padding:6px 10px;width:100%;min-width:0}
 .controlDialog [role=alert]:not(:empty) {margin-top:12px;color:light-dark(#a83933,#ffb6a9)}
 .controlDialog .row {flex-wrap:wrap}
-.radio > footer {display:grid;grid-template-columns:minmax(200px,1fr) repeat(4,auto);gap:0 8px}
+.radio > footer {display:grid;grid-template-columns:minmax(0,1fr) repeat(5,48px);gap:0 8px}
 .radio > footer .volume {display:grid;grid-template-columns:minmax(0,1fr) 52px 42px;grid-column:1;min-width:0}
 .radio > footer .volume input {grid-area:1/1;width:100%;min-width:0;margin:0}
 .radio > footer .volume output {grid-area:1/3;text-align:right}
-.radio > footer button {grid-row:1/3;white-space:nowrap}
+:is(.radio, #freeview) > footer button {
+  display:grid;place-items:center;padding:0;height:48px;min-height:44px;
+  color:var(--ink);background:transparent;box-shadow:none;border:1px solid transparent;
+}
+:is(.radio, #freeview) > footer svg {display:block;margin:0;width:25px;height:25px;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;fill:none}
+:is(.radio, #freeview) > footer button:hover,:is(.radio, #freeview) > footer button:focus-visible {background:var(--key);border-color:var(--edge)}
+:is(.radio, #freeview) > footer button:is([aria-pressed=true],[aria-expanded=true]) {color:var(--action);background:color-mix(in srgb,var(--action) 12%,transparent)}
+:is(.radio, #freeview) > footer :is(#mute,#tvMute)[aria-pressed=true] {color:light-dark(#b42338,#ffa2a5);background:color-mix(in srgb,#ed4659 12%,transparent)}
+.radio > footer button {grid-row:1/3}
 .radio > footer #mute {grid-column:2}
 .radio > footer #favourites {grid-column:3}
-.radio > footer #toggle {grid-column:4}
-.radio > footer #openAdvanced {grid-column:5}
-@container (max-width:705px) {
-  .radio > footer {grid-template-columns:repeat(4,1fr)}
+.radio > footer #toggleMarkers {grid-column:4}
+.radio > footer #toggleMarkers[aria-pressed=true] {color:light-dark(#735300,#ffed00);background:color-mix(in srgb,#ffdf00 13%,transparent)}
+.radio > footer #toggle {grid-column:5}
+.radio > footer #openAdvanced {grid-column:6}
+@container(max-width:550px) {
+  .radio > footer {grid-template-columns:repeat(5,1fr);gap:0 4px;margin-top:9px}
   .radio > footer .volume {grid-column:1/-1}
-  .radio > footer button {grid-row:3;padding-inline:5px}
+  .radio > footer button {grid-row:3;height:45px}
   .radio > footer #mute {grid-column:1}
   .radio > footer #favourites {grid-column:2}
-  .radio > footer #toggle {grid-column:3}
-  .radio > footer #openAdvanced {grid-column:4}
+  .radio > footer #toggleMarkers {grid-column:3}
+  .radio > footer #toggle {grid-column:4}
+  .radio > footer #openAdvanced {grid-column:5}
 }
-@container (max-width:485px) {
-  .radio > footer {grid-template-columns:repeat(2,1fr);row-gap:4px}
-  .radio > footer #toggle {grid-area:4/1}
-  .radio > footer #openAdvanced {grid-area:4/2}
-  .radio > footer button {font-size:clamp(12px,3.7cqw,14px);min-height:42px}
+:is(#drum,#tvDrum) .slot:not(.current) {position:relative;color:#d2dde3;background:linear-gradient(to bottom,#070e14,#243039);padding-top:9px}
+:is(#drum,#tvDrum) .slot:last-child {background:linear-gradient(to top,#070e14,#243039);padding:0 5% 9px}
+:is(#drum,#tvDrum) .slot:not(.current):not(:empty)::after {
+  content:"";position:absolute;left:50%;width:10px;height:10px;
+  border:solid #ffffffa6;border-width:2px 2px 0 0;pointer-events:none;
 }
-#openHomeTV {width:100%;margin-top:8px}
+:is(#drum,#tvDrum) .slot:first-child::after {top:7px;transform:translateX(-50%) rotate(-45deg)}
+:is(#drum,#tvDrum) .slot:last-child::after {bottom:7px;transform:translateX(-50%) rotate(135deg)}
+:is(#drum,#tvDrum) .slot:not(.current):hover::after {border-color:white}
+.radio .screen .detail {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}
+.tuningLine {display:flex;min-width:0;align-items:center;flex-wrap:wrap;gap:7px;min-height:34px}
+.tuningLine #caption:empty {display:none}
+#record {min-height:34px;box-shadow:none;color:var(--lit);background:#ffffff08;border:1px solid #89ecc080;
+  white-space:nowrap;font-size:13px;padding:4px 10px;border-radius:8px}
+#record::before {content:"";display:inline-block;width:8px;height:8px;background:currentColor;border-radius:50%;margin-right:6px}
+#record[aria-pressed=true] {color:white;background:#bd263b;border-color:#e94a60}
+#record.capturing::before {border-radius:1px}
+#record:disabled {opacity:.48}
+@container(max-width:545px){
+  :is(#drum,#tvDrum) .slot:first-child,:is(#drum,#tvDrum) .slot:last-child {padding-inline:4%}
+  #record {font-size:12px;padding-inline:7px}
+  .tuningLine #frequency {min-height:32px;display:flex;align-items:center}
+}
 #homeTV {max-height:94svh;overflow:auto}
 #homeTV p {line-height:1.4;font-size:14px}
 #homeTV .row {gap:7px}
@@ -122,37 +192,124 @@
 #homeTV .homeHelp {margin:9px 0}
 #homeTV h2 {font-size:21px}
 #homeTVStatus {color:var(--action);margin-top:12px}
-#advanced {max-height:94svh;overflow:auto}
-#record {margin-left:auto;white-space:nowrap;min-height:30px;padding:4px 10px;font-size:13px;box-shadow:none;border-radius:8px}
-#record::before {content:"";display:inline-block;width:8px;height:8px;background:currentColor;border-radius:50%;margin-right:6px}
-#record[aria-pressed=true] {color:white;background:#bd263b;border-color:#e94a60}
-#record.capturing::before {border-radius:1px}
-#record:disabled {opacity:.48}
-.radio header #record + #openTV {margin-left:0}
+#advanced {
+  width:min(540px,96vw);max-width:96vw;max-height:94svh;padding:0;overflow:hidden;
+  --pad:clamp(15px,4vw,24px);--input:45%;font-size:15px;
+}
+#advanced[open] {display:flex;flex-direction:column}
+#advanced .settingsTitle,#advanced .settingsActions {
+  padding:12px var(--pad);flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+.settingsTitle {border-bottom:1px solid var(--edge)}
+#advanced h2 {font-size:21px;letter-spacing:-.4px}
+#advanced button {box-shadow:none;min-height:42px;padding:7px 12px;border-radius:10px}
+#advanced :is(#closeAdvanced,.info,#signOut) {background:none;border:0;color:var(--sub)}
+#advanced #closeAdvanced {display:grid;place-items:center;width:40px;min-height:40px;padding:0;margin-right:-8px}
+#closeAdvanced svg {width:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+#advanced :is(#closeAdvanced,.info,#signOut):hover {background:var(--key);color:var(--ink)}
+.settingsBody {overflow-y:auto;min-height:0;overscroll-behavior:contain;padding:0 var(--pad);scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+.settingsBody section {padding:17px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.settingsBody section+section {border-top:1px solid var(--edge)}
+.settingsBody h3 {font-size:12px;text-transform:uppercase;color:var(--action);letter-spacing:1.3px;margin:0 0 2px}
+#advanced label {color:inherit;margin:0;min-width:0}
+#advanced .settingLine,#gainField,#receiverList label {
+  display:grid;align-items:center;grid-template-columns:minmax(0,1fr) var(--input);gap:10px;font-weight:550;
+}
+.settingKey {display:flex;align-items:center;gap:3px;min-width:0}
+#advanced .info {display:grid;place-items:center;padding:0;width:30px;min-height:30px;flex:none;border-radius:50%}
+#advanced .info::before {content:"i";font:700 12px/15px Georgia,serif;border:1.5px solid currentColor;width:15px;height:15px;border-radius:50%}
+#advanced .info[aria-expanded=true] {color:var(--action)}
+#advanced #settingsHelp {
+  position:absolute;z-index:2;max-width:min(310px,calc(100% - 22px));padding:11px 14px;
+  background:var(--ink);color:var(--shell);border-radius:10px;box-shadow:0 5px 16px #0003;
+  font-size:14px;line-height:1.45;pointer-events:none;
+}
+#advanced p {line-height:1.4;font-size:13px;margin:0}
+#advanced p:empty {display:none}
+#advanced input,#advanced select {min-height:42px;margin:0;font-weight:450}
+#advanced #gainSlider {padding:0;accent-color:var(--action);min-height:30px}
+#gainValue,#gainLive,#receiverCount {color:var(--action);font-size:13px;font-variant-numeric:tabular-nums}
+#gainValue {margin-left:6px}
+#advanced #gainLive {margin-top:-6px;text-align:right}
+#receiverSettings {padding-top:10px;border-top:1px solid color-mix(in srgb,var(--edge) 60%,transparent)}
+#receiverCount {text-align:right}
+#receiverList label {padding-top:8px}
+#receiverList span {min-width:0;overflow-wrap:anywhere;font-weight:500;font-size:14px}
+#receiverList small {display:block;font-size:12px;color:var(--sub);font-weight:400;margin-top:4px}
+#advanced #receiverOrder {margin-top:8px}
+#advanced #receiverError {color:light-dark(#a83933,#ffb6a9)}
+#advanced .settingsLink {width:100%;padding:7px 14px;text-align:left;display:flex;align-items:center;gap:8px;min-height:46px;font-size:15px}
+.settingsLink small {font-weight:400;color:var(--sub)}
+.settingsLink::after {content:"";flex:none;width:7px;height:7px;margin:0 3px 0 auto;border:solid var(--action);border-width:2px 2px 0 0;transform:rotate(45deg)}
+#advanced #remoteRecord {display:flex;align-items:center;justify-content:center;gap:8px;padding:3px 4px;background:none}
+#remoteRecord i {display:block;width:38px;padding:3px;background:var(--action);border-radius:16px;flex:none}
+#remoteRecord i::after {content:"";display:block;width:16px;height:16px;border-radius:50%;background:var(--on)}
+#remoteRecord[aria-checked=true] i::after {margin-left:auto}
+#remoteRecord[aria-checked=false] b:last-child,#remoteRecord[aria-checked=true] b:first-child {color:var(--sub);font-weight:400}
+#advanced .accountSettings:has(#webPassword[hidden]) {display:none}
+.accountSettings {position:relative}
+#advanced #signOut {position:absolute;right:-8px;top:5px;color:var(--ink)}
+#webPassword summary {cursor:pointer;padding:6px 0;font-weight:550}
+#passwordForm {display:grid;gap:12px;margin:10px 0}
+#passwordForm button {justify-self:end;min-width:var(--input)}
+.settingsActions {border-top:1px solid var(--edge)}
+.settingsActions button {flex:1}
+@media(max-width:475px) {
+  #advanced {font-size:14px;--input:46%}
+  #advanced #remoteRecord {font-size:12px;gap:5px}
+  #advanced .settingsLink {font-size:14px}
+  #advanced .settingsLink small {display:none}
+  #passwordForm .settingLine {grid-template-columns:1fr;gap:5px}
+  #advanced .settingLine,#receiverList label {gap:6px}
+  #receiverList select {padding-inline:5px}
+}
+@media(max-width:375px) {
+  #advanced #recordMode,#receiverList label {grid-template-columns:minmax(0,1fr);gap:5px}
+}
 #recordNotice {position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:2;pointer-events:none;
   width:max-content;max-width:94vw;padding:9px 14px;border:1px solid var(--edge);border-radius:10px;
   background:var(--shell);box-shadow:0 3px 14px #0003;color:var(--ink);font-size:13px;overflow-wrap:anywhere}
 #recordNotice.error {color:light-dark(#a83933,#ffb6a9)}
-@container (max-width:465px) {
-  .radio:has(#record) header {font-size:0;gap:5px}
-  .radio:has(#record) header::before {content:"EASY SDR";font-size:11px;letter-spacing:0}
-  #record {padding-inline:7px;font-size:12px}
-}
-@container (max-width:355px) {
-  .radio:has(#record) header::before {display:none}
-  .radio header #record {margin-left:0}
-}
-#recordMode {display:flex;align-items:center;gap:8px;justify-content:space-between;margin-top:15px}
-#recordMode button {display:flex;align-items:center;gap:7px;background:none;box-shadow:none;min-height:38px;padding:3px;font-size:14px}
-#recordMode i {display:block;width:38px;padding:3px;background:var(--action);border-radius:16px}
-#recordMode i::after {content:"";display:block;width:16px;height:16px;border-radius:50%;background:var(--on)}
-#recordMode [aria-checked=true] i::after {margin-left:auto}
-#recordMode [aria-checked=false] b:last-child,#recordMode [aria-checked=true] b:first-child {color:var(--sub);font-weight:400}
-#advanced p {line-height:1.4;font-size:14px;margin:10px 0}
-#gainSlider {padding:0;accent-color:var(--action);margin:0}
-#gainValue,#gainLive {color:var(--action);font-variant-numeric:tabular-nums}
 #clearQuick,#clearTVQuick {color:light-dark(#a83933,#ffb6a9)}
-#choices {max-height:52svh;overflow-y:auto;padding:3px 2px 5px}
+/* Give all favourites dialogs the same working width. */
+:is(#editor,#quickDialog,#tvQuickDialog) {width:min(1040px,96vw);max-width:96vw;max-height:94dvh}
+#editor {--columns:8;--keySize:50px;--space:8px;overflow:auto;overscroll-behavior:contain}
+#editor[open] {display:flex;flex-direction:column;gap:13px}
+#editor > * {flex:none}
+#editor .favHead {display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px}
+#editor .favHead>div {min-width:0}
+#editor .favHead h2 {font-size:21px}
+#editor .favHead p {margin:3px 0 0;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#favPages {display:flex;align-items:center;gap:9px;flex-shrink:0;font-variant-numeric:tabular-nums;color:var(--sub)}
+#favPages button {display:grid;place-items:center;min-height:40px;width:42px;font-size:26px;font-weight:400;line-height:1;padding:0}
+#choices {grid-template-columns:repeat(var(--columns),minmax(0,1fr));grid-auto-rows:var(--keySize);gap:var(--space);margin:0;align-content:start}
+#choices button {height:100%;min-height:0;min-width:0;padding:2px 3px}
+#editor .row {margin:1px 0 2px}
+#editor .row button {padding:5px 8px;min-height:44px}
+#editor [role=alert] {margin:0;color:light-dark(#a83933,#ffb6a9)}
+#editor [role=alert]:empty {display:none}
+:is(#quickDialog,#tvQuickDialog) select {text-overflow:ellipsis}
+:is(#quickDialog,#tvQuickDialog) label {min-width:0}
+@media(min-width:740px) {
+  #quickForm,#tvQuickForm {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) minmax(0,1.45fr);column-gap:14px}
+  #tvQuickForm {grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+  :is(#quickForm,#tvQuickForm) :is(h2,[role=alert],.row) {grid-column:1/-1}
+}
+@media(max-width:920px) {#editor {--columns:6}}
+@media(max-width:710px) {#editor {--columns:4}}
+@media(max-width:510px) {
+  #editor {--columns:4;--space:6px;--keySize:48px}
+  #editor:has(.named) {--columns:3}
+  #editor .favHead h2 {font-size:18px}
+  #editor .favHead p {font-size:12px}
+  #favPages {gap:5px;font-size:13px}
+  #editor .row button {padding-inline:4px;font-size:13px}
+}
+@media(max-height:470px) {
+  #editor[open] {padding-block:8px;gap:7px;--keySize:44px;--space:5px}
+  #editor .favHead p {display:none}
+}
+
 @container (max-width:520px) {
   :is(#drum,#tvDrum) .slot {padding:0 4%;font-size:14px;grid-template-columns:30px 1fr auto;gap:4px;height:47px}
   :is(#drum,#tvDrum) .slot.current {font-size:15px;height:54px}
@@ -164,12 +321,11 @@
 }
 .keys button.named {display:grid;grid-template-columns:minmax(0,1fr);align-content:center;gap:1px;justify-items:center;font-size:14px;line-height:1.1}
 .keys .named small {font-size:12px;max-width:95%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#manageLink {width:100%;margin-top:12px}
 #library {width:min(660px,96vw);max-height:95svh;padding:0;overflow:auto}
 #library .body {padding:18px 20px 8px}
 #library .line {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #library .heading {justify-content:space-between;margin-bottom:16px}
-#library button,#manageLink {min-height:40px;padding:7px 12px;font-size:14px;border-radius:10px}
+#library button {min-height:40px;padding:7px 12px;font-size:14px;border-radius:10px}
 #library input,#library select {color:var(--ink);background:var(--key);font:inherit;min-height:40px;min-width:0;width:100%;padding:7px 10px;border-radius:9px;border:1px solid var(--edge)}
 #library label {display:grid;gap:5px;color:var(--sub);min-width:0;font-size:13px;font-weight:600}
 #library .group-select {flex:1 1 140px}
@@ -307,30 +463,75 @@
   </div>
 </dialog>
 <dialog id="advanced" class="controlDialog" aria-labelledby="advancedTitle">
-  <h2 id="advancedTitle">Advanced settings</h2>
-  <label>RF gain
-    <select id="gainMode">
-      <option value="auto">Automatic</option>
-      <option value="manual">Manual</option>
-    </select>
-  </label>
-  <label id="gainField" hidden>
-    <span class="row">Tuner gain <output id="gainValue" for="gainSlider"></output></span>
-    <input id="gainSlider" type="range" min="0" max="0" step="1" value="0">
-  </label>
-  <p id="gainLive" role="status"></p>
-  <p>Automatic protects AM and broadcast FM from overload and sets a steady gain for DAB. Manual sets a fixed gain across all channels. Lower it if strong signals distort, or raise it for weak signals.</p>
-  <p>Changes preview live. Save remembers this setting in this browser.</p>
-  <div id="recordMode">
-    <strong>Recording</strong>
-    <button id="remoteRecord" role="switch" aria-label="Record on the remote server" aria-checked="false" aria-describedby="recordHint">
-      <b>Local</b><i aria-hidden="true"></i><b>Remote</b>
+  <div class="settingsTitle">
+    <h2 id="advancedTitle">Advanced settings</h2>
+    <button id="closeAdvanced" type="button" aria-label="Close advanced settings" title="Close without saving" autofocus>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
     </button>
   </div>
-  <p id="recordHint"></p>
-  <p>Record saves a separate MP3 after 3 seconds of quiet and stays on for the next call. Mute only affects the speakers.</p>
-  <button id="openHomeTV" aria-haspopup="dialog">Home TV streaming · Xtream &amp; RTSP</button>
-  <div class="row"><button id="cancelGain">Cancel</button><button id="saveGain" class="main">Save</button></div>
+  <div class="settingsBody">
+    <section>
+      <h3>Receiver</h3>
+      <div class="settingLine">
+        <div class="settingKey"><label for="gainMode">RF gain</label>
+          <button class="info" aria-label="About RF gain" data-help="Automatic protects against overload and keeps DAB gain steady. Manual sets one gain for all channels. Lower it for distortion or raise it for weak signals. Gain previews live and saves in this browser."></button>
+        </div>
+        <select id="gainMode"><option value="auto">Automatic</option><option value="manual">Manual</option></select>
+      </div>
+      <label id="gainField" hidden>
+        <span>Gain <output id="gainValue" for="gainSlider"></output></span>
+        <input id="gainSlider" type="range" min="0" max="0" step="1" value="0">
+      </label>
+      <p id="gainLive" role="status"></p>
+      <div id="receiverSettings">
+        <div class="settingLine">
+          <div class="settingKey">SDR assignments
+            <button class="info" aria-label="About SDR assignments" data-help="Choose which receivers can play TV or radio. Save applies to all devices. New streams use dedicated SDRs first. Existing streams and recordings can finish."></button>
+          </div>
+          <span id="receiverCount"></span>
+        </div>
+        <p id="receiverHint">Checking receivers…</p>
+        <div id="receiverList"></div>
+        <p id="receiverOrder" hidden>Identical SDRs use USB order. Check assignments after reconnecting.</p>
+      </div>
+      <p id="receiverError" role="alert"></p>
+    </section>
+    <section>
+      <h3>Channels &amp; streaming</h3>
+      <button class="settingsLink" id="manageLink" aria-haspopup="dialog">Manage channels and groups</button>
+      <button class="settingsLink" id="findLocal" aria-haspopup="dialog" aria-controls="finder">Find local</button>
+      <button class="settingsLink" id="openHomeTV" aria-haspopup="dialog">Home TV streaming <small>Xtream · RTSP</small></button>
+      <div id="recordMode" class="settingLine">
+        <div class="settingKey">Recording
+          <button class="info" aria-label="About recording" data-help="After 3 seconds of quiet, a new MP3 starts with the next call. Mute only affects the speakers."></button>
+        </div>
+        <button id="remoteRecord" role="switch" aria-label="Record on the remote server" aria-checked="false" aria-describedby="recordHint">
+          <b>Local</b><i aria-hidden="true"></i><b>Remote</b>
+        </button>
+      </div>
+      <span id="recordHint" class="sr-only"></span>
+    </section>
+    <section class="accountSettings">
+      <h3>Account</h3>
+      <details id="webPassword" hidden>
+        <summary>Change password</summary>
+        <form id="passwordForm" method="post">
+          <div class="settingLine">
+            <div class="settingKey"><label for="newPassword">New password</label>
+              <button type="button" class="info" aria-label="About passwords" data-help="Change your password within 10 minutes of signing in. Use at least 12 characters. Your IPTV login stays the same."></button>
+            </div>
+            <input id="newPassword" type="password" autocomplete="new-password" required minlength="12" placeholder="At least 12 characters" maxlength="256">
+          </div>
+          <label class="settingLine">Confirm password<input id="repeatPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label>
+          <button type="submit">Save password</button>
+        </form>
+        <p id="passwordStatus" role="status"></p>
+      </details>
+      <button id="signOut" hidden>Sign out</button>
+    </section>
+  </div>
+  <div id="settingsHelp" role="tooltip" hidden></div>
+  <div class="settingsActions"><button id="cancelGain">Cancel</button><button id="saveGain" class="main">Save</button></div>
 </dialog>
 <dialog id="homeTV" class="controlDialog" aria-labelledby="homeTVTitle">
   <h2 id="homeTVTitle">Home TV streaming</h2>

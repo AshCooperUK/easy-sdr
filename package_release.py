@@ -6,7 +6,8 @@ ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'dist'
 GUIDE=ROOT/'output/pdf/Easy SDR Quick Start.pdf'
 BASE=[
-    'iptv.py','rtsp.py','test_iptv.py',
+    'iptv.py','rtsp.py','test_iptv.py','tuners.py','receiver-busy.mp4',
+    'web_account.py','login.html','account.js','test_web_account.py',
     'channel_icons.py','channel-icons.zip','DejaVuSans-Bold.ttf','DejaVu-LICENSE.txt',
     'programme.py','freeview_art.py','test_programme.py',
     'radio_guide.py','test_radio_guide.py',

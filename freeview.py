@@ -395,7 +395,7 @@ class Guide(Directory):
                 self.last_saved = schedule
 
 
-def refresh_guide(data, interrupted, seconds=40):
+def refresh_guide(data, interrupted, seconds=40, device_index=0):
     """Collect EIT from saved multiplexes only. Never rescan or replace the lineup."""
     channels = load_channels(data/'freeview.json')
     if not channels or interrupted():
@@ -403,7 +403,7 @@ def refresh_guide(data, interrupted, seconds=40):
     from sdrnative import Device, SDRNativeError
     path = data/'freeview-guide.json'
     received = False
-    with Device.open() as device:
+    with Device.open(device_index) as device:
         for i,hz in enumerate(dict.fromkeys(c['hz'] for c in channels)):
             if interrupted():
                 return False

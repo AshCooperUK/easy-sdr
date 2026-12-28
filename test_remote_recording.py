@@ -31,6 +31,33 @@ def packet(slot=-1, level=55, size=16):
 
 
 class TestBackground(unittest.TestCase):
+    def test_remote_recording_follows_radio_role_and_holds_its_receiver(self):
+        import iptv
+        with tempfile.TemporaryDirectory() as folder:
+            data = Path(folder)
+            radio = Radio(lambda *args:time.sleep(.01),data)
+            secondary = radio.device(1)
+            secondary.source = radio.source
+            sharing = iptv.Sharing.__new__(iptv.Sharing)
+            sharing.radio,sharing.lock = radio,threading.Lock()
+            assignments = iptv.tuners.Assignments(data,lambda i:('Test',str(i)))
+            hub = sharing.hub = iptv.Hub(radio,data,count=lambda:2,assignments=assignments)
+            self.addCleanup(hub.close)
+            self.addCleanup(radio.remote.stop)
+            hub.settings({'serial:0':'tv','serial:1':'radio'})
+            sharing.configure_record(config())
+            self.assertIs(secondary.recording_tab,radio.remote.tab)
+            self.assertIsNone(radio.recording_tab)
+            self.assertIsNone(radio.current_plan())
+            self.assertIsNotNone(secondary.current_plan())
+            self.assertIsNone(hub.available(2,'radio'))
+            hub.settings({'serial:1':'tv'})
+            self.assertIsNotNone(secondary.current_plan())
+            sharing.configure_record(dict(action='stop',version=1))
+            sharing.configure_record(config(version=2))
+            self.assertFalse(radio.remote.status()['active'])
+            self.assertIn('No free SDR',radio.remote.status()['error'])
+
     def test_remote_name_uses_local_start_hour_across_midnight(self):
         with tempfile.TemporaryDirectory() as folder:
             call = Call(Path(folder))

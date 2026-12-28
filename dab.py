@@ -179,5 +179,6 @@ class Programme:
                 self.failed = True
         # Keep the central 1 MHz for the existing waterfall and guard detector.
         spectrum = np.fft.fft(samples)
+        self.waterfall_fft = spectrum
         view = np.fft.ifft(np.concatenate((spectrum[:16000],spectrum[-16000:])))
         return self.packet(self.meter.frame(view))

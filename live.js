@@ -8,7 +8,7 @@ let saved = {};
 try { saved = JSON.parse(localStorage.getItem(settingsKey)) || {}; } catch {}
 let library=Library.restore(saved);
 let bankIndex=Number.isInteger(saved.bankIndex)&&library[saved.bankIndex]?saved.bankIndex:0;
-let bank=library[bankIndex], manual=null;
+let bank=library[bankIndex], manual=null, modeOverride=false;
 const populated=g=>g.channels.flatMap((c,i)=>c?[i+1]:[]);
 const capacity=g=>g.channels.length>16 ? 40 : 16;
 let all=populated(bank), slots=capacity(bank);
@@ -16,6 +16,7 @@ let selected=all.includes(bank.selected)?bank.selected:all[0];
 let favourites=all.filter(n=>bank.channels[n-1].star);
 let shared=!!saved.shared;
 let muted = saved.muted === true;
+let showMarkers=saved.showMarkers===true;
 let autoFine=saved.autoFine===true;
 let manualGain=Number.isFinite(saved.manualGain) && saved.manualGain>=-20 && saved.manualGain<=80?saved.manualGain:null;
 const dabChoices=new Map(Object.entries(saved.dabChoices||{}).filter(([,v])=>Number.isInteger(v)&&v>0&&v<=65535));
@@ -79,9 +80,10 @@ if(Number.isFinite(saved.squelch)) squelch.value=saved.squelch;
 if (Number.isFinite(saved.volume)) volume.value = saved.volume;
 function rememberBank() {
   if(manual) return;
-  bank.selected=selected;
-  bank.favOnly=onlyFavourites;
-  bank.channels.forEach((c,i)=>{if(c) c.star=favourites.includes(i+1)});
+  const savedBank=library[bankIndex];
+  savedBank.selected=selected;
+  savedBank.favOnly=onlyFavourites;
+  savedBank.channels.forEach((c,i)=>{if(c) c.star=favourites.includes(i+1)});
 }
 function saveSettings(groups=library,index=bankIndex) {
   rememberBank();
@@ -89,7 +91,7 @@ function saveSettings(groups=library,index=bankIndex) {
     localStorage.setItem(settingsKey, JSON.stringify({
       groups,bankIndex:index,shared,scanGroups:tourNames,autoFine,manualGain,dabChoices:Object.fromEntries(dabChoices),
       channel:selected, stars:favourites, muted, volume:volume.valueAsNumber,
-      waterfall:!byId("waterfall").hidden, squelch:squelch.valueAsNumber,
+      wideView,zoomSpan,showMarkers,waterfall:!byId("waterfall").hidden, squelch:squelch.valueAsNumber,
       onlyFavourites
     }));
   } catch {
@@ -97,6 +99,31 @@ function saveSettings(groups=library,index=bankIndex) {
   }
 }
 
+
+// Radio and TV actions retain native keyboard and screen-reader button semantics.
+const icons={
+  fullscreen:'<path d="M3 9V4h6m6 0h6v5M3 15v5h6m6 0h6v-5"/>',
+  amateur:'<path d="M8 21l4-11 4 11M9 18h6M7.8 5.8a6 6 0 0 0 0 8.4m8.4-8.4a6 6 0 0 1 0 8.4M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/><circle cx="12" cy="10" r="1.3"/>',
+  freeview:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="m8 2 4 3 4-3M7 22h10"/>',
+  scan:'<path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M2 12h5l2-3 3 6 2-4 2 1h6"/>',
+  stop:'<rect x="5" y="5" width="14" height="14" rx="1.5" fill="currentColor"/>',
+  guide:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 14h2m3 0h5M7 17h2m3 0h5"/>',
+  mute:'<path d="M11 4 5.5 9H2v6h3.5l5.5 5zM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14"/>',
+  unmute:'<path d="M11 4 5.5 9H2v6h3.5l5.5 5zM16 9l6 6m0-6-6 6"/>',
+  favourites:'<path d="m12 2 3.1 6.5 7.1 1-5.1 5 .9 7-6-3.3L5.7 21.5l1.2-7-5.1-5 7.1-1z"/>',
+  markers:'<path d="M4 7v14M12 7v14M20 7v14"/><path fill="currentColor" stroke="none" d="M1 3h6v5H1zM9 3h6v5H9zM17 3h6v5h-6z"/>',
+  waterfall:'<path d="M2 7h4l2-4 4 8 3-6 2 2h5M3 13h5m4 0h9M3 17h2m4 0h7m4 0h1M3 21h8m5 0h5"/>',
+  settings:'<path d="m10 2-.5 2.4-2 .9-2.1-1.1-2.3 3.9 1.9 1.6v4.6l-1.9 1.6 2.3 3.9 2.1-1.1 2 .9.5 2.4h4l.5-2.4 2-.9 2.1 1.1 2.3-3.9-1.9-1.6V9.7l1.9-1.6-2.3-3.9-2.1 1.1-2-.9L14 2Z"/><circle cx="12" cy="12" r="3.3"/>'
+};
+function controlIcon(id,key,name) {
+  const button=byId(id);
+  if(button.title===name) return;
+  button.title=name;
+  button.setAttribute("aria-label",name);
+  button.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24">'+icons[key]+'</svg>';
+}
+controlIcon("favourites","favourites","Favourites");
+controlIcon("openAdvanced","settings","Advanced settings");
 
 const badge=document.querySelector("header span");
 const radioPanel=badge.closest(".radio");
@@ -113,7 +140,7 @@ function powerKey(id){
 const powerButton=powerKey("power");
 badge.after(powerButton);
 const streamHost=document.currentScript.dataset.stream || location.host;
-const recorder=radioRecorder(badge,streamHost);
+const recorder=radioRecorder(streamHost);
 const help=document.createElement("div");
 help.hidden=true;
 help.id="connectionHelp";
@@ -195,11 +222,13 @@ function followRecording(state) {
   if(!powered || survey) return;
   const [hz,mode,sid]=state.channel;
   const i=library.findIndex(g=>g.name===state.group);
-  const c=library[i]?.channels[state.number-1];
+  const keepMode=modeOverride && !state.scanning && i===bankIndex && selected===state.number &&
+    bank.channels[selected-1].mode===mode && bank.channels[selected-1].hz===hz;
+  const c=keepMode?bank.channels[selected-1]:library[i]?.channels[state.number-1];
   const direct=state.manual || !c || c.hz!==hz || c.mode!==mode || (c.sid && c.sid!==sid);
   const dest=direct?Math.max(i,0):i;
   const n=direct?library[dest].channels.length+1:state.number;
-  const changed=bankIndex!==dest || !!manual!==direct || (direct && (manual?.hz!==hz || manual?.mode!==mode));
+  const changed=(modeOverride && !keepMode) || bankIndex!==dest || !!manual!==direct || (direct && (manual?.hz!==hz || manual?.mode!==mode));
   const rebuild=changed || state.fine!==autoFine || (mode==="DAB" && sid && !c?.sid && dabChoices.get(String(hz))!==sid);
   if(mode==="DAB" && sid && !c?.sid) dabChoices.set(String(hz),sid);
   autoFine=state.fine;
@@ -207,6 +236,7 @@ function followRecording(state) {
   if(changed) {
     rememberBank();
     bankIndex=dest;
+    modeOverride=false;
     bank=library[dest];
     manual=direct?{name:"Manual · "+mode,hz,mode,star:false,...(mode==="DAB" && sid?{sid}:{})}:null;
     if(manual) bank={...bank,channels:[...bank.channels,manual]};
@@ -723,6 +753,11 @@ readout.onkeydown=e=>{
 byId("cancelTune").onclick=()=>tuneDialog.close();
 tuneForm.oninput=()=>byId("tuneError").textContent="";
 tuneDialog.oncancel=e=>{if(byId("submitTune").disabled) e.preventDefault()};
+function tuneDirect(hz,mode,index=bankIndex) {
+  tour=null;
+  rememberBank();
+  replaceLibrary(library,index,false,{name:"Manual · "+mode,hz,mode,star:false});
+}
 tuneForm.onsubmit=async e=>{
   e.preventDefault();
   const submit=byId("submitTune");
@@ -754,9 +789,7 @@ tuneForm.onsubmit=async e=>{
     } else if(match) {
       activate(match.index,match.n);
     } else {
-      tour=null;
-      rememberBank();
-      replaceLibrary(library,bankIndex,false,{name:"Manual · "+mode,hz,mode,star:false});
+      tuneDirect(hz,mode);
     }
     tuneDialog.close();
   } catch(error) {byId("tuneError").textContent=error.message}
@@ -774,6 +807,8 @@ function updatePanel() {
   byId("hold").setAttribute("aria-pressed",String(paused));
   byId("hold").disabled=!scanning;
   byId("hold").title=paused?"Resume scanning":"Pause scanning on this channel";
+  syncGroupPicker();
+  syncRadioMode();
   byId("bank").textContent=bank.name+(tour ? " · "+(tour.indexOf(bankIndex)+1)+"/"+tour.length : onlyFavourites ? " · FAV" : "");
   byId("mode").textContent=phase;
   byId("scan").textContent=scanning ? "Stop scan" : onlyFavourites ? "Scan favourites" : bank.name==="UK DAB Radio" ? "Scan DAB" : "Scan all";
@@ -788,24 +823,36 @@ function updatePanel() {
 
 // Keep the audio clock running independently of waterfall drawing and UI work.
 let audio, output, player, loading=false, audioFailed=false;
-function enableAudio() {
-  if(!powered) return;
-  if (!audio) {
-    audio=new AudioContext();
-    output=audio.createGain();
-    output.gain.value=muted ? 0 : volume.valueAsNumber/100;
-    output.connect(audio.destination);
-  }
-  if(audio.state==="suspended") audio.resume();
-  if(!player && !loading) {
-    loading=true;
-    audio.audioWorklet.addModule("/player.js").then(()=>{
-      player=new AudioWorkletNode(audio,"radio-player",{
-        numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]
-      });
-      player.connect(output);
-      audioFailed=false;
-    }).catch(()=>{audioFailed=true}).finally(()=>{loading=false});
+async function enableAudio() {
+  if(!powered || loading) return;
+  loading=true;
+  try {
+    if(!audio) {
+      audio=new AudioContext();
+      output=audio.createGain();
+      output.gain.value=muted ? 0 : volume.valueAsNumber/100;
+      output.connect(audio.destination);
+    }
+    if(audio.state==="suspended") await audio.resume();
+    if(!player) {
+      let next;
+      if(audio.audioWorklet) {
+        await audio.audioWorklet.addModule("/player.js");
+        next=new AudioWorkletNode(audio,"radio-player",{
+          numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]
+        });
+      } else {
+        await import("/player.js");
+        next=globalThis.createLocalRadioPlayer(audio);
+      }
+      next.connect(output);
+      player=next;
+    }
+    audioFailed=false;
+  } catch {
+    audioFailed=true;
+  } finally {
+    loading=false;
   }
 }
 document.addEventListener("click",enableAudio);
@@ -835,7 +882,14 @@ function refresh() {
   updatePanel();
   displayMeter();
 }
+function restorePresetMode() {
+  if(!modeOverride) return;
+  modeOverride=false;
+  bank=library[bankIndex];
+  buildPlans();
+}
 function tune(n,keepGroup=false,scrolling=false) {
+  if(n!==selected) restorePresetMode();
   if(manual && n!==selected) {activate(bankIndex,n);return}
   tour=null;
   if(n!==selected) flush();
@@ -848,6 +902,7 @@ function tune(n,keepGroup=false,scrolling=false) {
   saveSettings();
 }
 function start(skip=false) {
+  restorePresetMode();
   const excluded=skip?[bank.name,selected]:null;
   paused=false;
   if(manual) activate(bankIndex,library[bankIndex].selected);
@@ -874,13 +929,9 @@ groupScanButton.id="scanGroups";
 groupScanButton.textContent="Scan groups";
 groupScanButton.setAttribute("aria-haspopup","dialog");
 groupScanButton.setAttribute("aria-controls","finder");
-const findButton=document.createElement("button");
-findButton.id="findLocal";
-findButton.textContent="Find local";
-findButton.setAttribute("aria-haspopup","dialog");
-findButton.setAttribute("aria-controls","finder");
-findButton.onclick=()=>manage(null,true);
-byId("scan").after(groupScanButton,findButton);
+const findButton=byId("findLocal");
+findButton.onclick=()=>{if(powered) manage(null,true)};
+byId("scan").after(groupScanButton);
 groupScanButton.onclick=()=>{
   Search.open(false,library,bankIndex,names=>{
     if(deferred) throw new Error("Presets changed. Go back and reopen Scan groups.");
@@ -1021,7 +1072,7 @@ byId("hold").onclick=()=>{
 byId("skip").onclick=()=>start(true);
 function updateVolume() {
   byId("level").textContent=volume.value+"%";
-  byId("mute").textContent=muted ? "Unmute" : "Mute";
+  controlIcon("mute",muted?"unmute":"mute",muted?"Unmute":"Mute");
   byId("mute").setAttribute("aria-pressed",String(muted));
   if(output) output.gain.setTargetAtTime(muted ? 0 : volume.valueAsNumber/100,audio.currentTime,.009);
   if(muted || !volume.valueAsNumber) flush();
@@ -1115,9 +1166,55 @@ const favAlert=document.createElement("p");
 favAlert.setAttribute("role","alert");
 editor.append(favAlert);
 let choices=[];
+// Page by populated buttons, so gaps in preset numbering never hide a channel.
+const grid=byId("choices"),favHead=document.createElement("div");
+favHead.className="favHead";
+favHead.innerHTML='<div></div><nav id="favPages" aria-label="Favourite pages" hidden><button aria-label="Previous page">‹</button><span aria-live="polite"></span><button aria-label="Next page">›</button></nav>';
+const favNote=editor.querySelector("p");
+favHead.firstChild.append(byId("editor-title"),favNote);
+editor.prepend(favHead);
+const pager=byId("favPages"),prevPage=pager.firstChild,nextPage=pager.lastChild;
+let pageStart=0,perPage=1;
+function showPage(start) {
+  const count=Math.ceil(choices.length/perPage);
+  const index=Math.max(0,Math.min(count-1,Math.floor(start/perPage)));
+  pageStart=index*perPage;
+  choices.forEach((b,i)=>b.hidden=i<pageStart || i>=pageStart+perPage);
+  pager.hidden=count<=1;
+  pager.children[1].textContent=(index+1)+" / "+count;
+  prevPage.disabled=index===0;
+  nextPage.disabled=index===count-1;
+}
+function sizeFavourites() {
+  if(!editor.open) return;
+  const css=getComputedStyle(editor);
+  const value=name=>parseFloat(css.getPropertyValue(name));
+  const spacing=value("--space");
+  const room=value("max-height")-value("padding-top")-value("padding-bottom")-
+    favHead.offsetHeight-editor.querySelector(".row").offsetHeight-2*value("row-gap")-8;
+  const rows=Math.max(1,Math.floor((room+spacing)/(value("--keySize")+spacing)));
+  const focused=choices.indexOf(document.activeElement);
+  // Balance the pages and keep the navigation in place on the last page.
+  const columns=value("--columns");
+  const pages=Math.max(1,Math.ceil(choices.length/(rows*columns)));
+  const height=Math.max(1,Math.ceil(choices.length/(columns*pages)));
+  perPage=height*columns;
+  grid.style.gridTemplateRows="repeat("+height+",var(--keySize))";
+  showPage(focused>=0?focused:pageStart);
+}
+prevPage.onclick=()=>showPage(pageStart-perPage);
+nextPage.onclick=()=>showPage(pageStart+perPage);
+editor.addEventListener("keydown",e=>{
+  if(pager.hidden || !["PageUp","PageDown"].includes(e.key)) return;
+  e.preventDefault();
+  showPage(pageStart+(e.key==="PageUp"?-perPage:perPage));
+  choices[pageStart]?.focus();
+});
+window.addEventListener("resize",sizeFavourites);
+
 function drawChoices() {
-  byId("choices").replaceChildren();
-  choices=all.map(n=>addKey(byId("choices"),n,number=>{
+  grid.replaceChildren();
+  choices=all.map(n=>addKey(grid,n,number=>{
   if(draft.has(number)) draft.delete(number); else draft.add(number);
   showChoices();
   },"Favourite"));
@@ -1125,6 +1222,7 @@ function drawChoices() {
 function showChoices() {
   choices.forEach(b=>b.setAttribute("aria-pressed",String(draft.has(+b.dataset.channel))));
   byId("scanFav").disabled=!draft.size;
+  favNote.textContent=bank.name+" · "+draft.size+" selected";
 }
 byId("favourites").onclick=()=>{
   if(manual) activate(bankIndex,library[bankIndex].selected);
@@ -1133,7 +1231,10 @@ byId("favourites").onclick=()=>{
   drawChoices();
   draft=new Set(favourites);
   showChoices();
+  pageStart=0;
+  pager.hidden=true;
   editor.showModal();
+  sizeFavourites();
 };
 byId("cancel").onclick=()=>editor.close();
 async function applyFavourites(scan) {
@@ -1174,6 +1275,7 @@ function replaceLibrary(groups,index,remote=false,direct=null) {
   }
   const frequencies=g=>JSON.stringify(g.channels.map(c=>c && [c.hz,c.mode,c.sid]));
   const changed=!!manual || !!direct || (!remote && bankIndex!==index) || frequencies(bank)!==frequencies(groups[index]);
+  modeOverride=false;
   library=groups;bankIndex=index;bank=groups[index];
   manual=direct;
   if(direct) {
@@ -1249,13 +1351,70 @@ function preview() {
 }
 gainSlider.oninput=preview;
 gainMode.onchange=preview;
+const receiverList=byId("receiverList"),receiverHint=byId("receiverHint"),receiverError=byId("receiverError");
+let receiverRequest=null;
+function receiverSettings(changes=null) {
+  const saving=changes!==null;
+  receiverError.textContent="";
+  if(saving) {
+    byId("saveGain").disabled=byId("cancelGain").disabled=byId("closeAdvanced").disabled=true;
+    for(const select of receiverList.querySelectorAll("select")) select.disabled=true;
+  } else {
+    receiverList.replaceChildren();
+    byId("receiverOrder").hidden=true;
+    byId("receiverCount").textContent="";
+    receiverHint.textContent="Checking connected receivers…";
+  }
+  const ws=receiverRequest=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+streamHost+"/receivers");
+  const timer=setTimeout(()=>finish("Receiver settings timed out. Please try again."),6000);
+  function finish(error) {
+    clearTimeout(timer);
+    ws.close();
+    if(receiverRequest!==ws) return false;
+    receiverRequest=null;
+    byId("saveGain").disabled=byId("cancelGain").disabled=byId("closeAdvanced").disabled=false;
+    for(const select of receiverList.querySelectorAll("select")) select.disabled=false;
+    if(error) {
+      if(!saving) receiverHint.textContent="Receiver list unavailable.";
+      receiverError.textContent=error;
+      return false;
+    }
+    return true;
+  }
+  ws.onopen=()=>ws.send(saving?JSON.stringify(changes):"status");
+  ws.onclose=()=>finish("Could not reach the receiver. Reopen Advanced settings to try again.");
+  ws.onmessage=e=>{
+    const result=JSON.parse(e.data);
+    if(!finish(result.error)) return;
+    if(saving) {finishGain(true);return}
+    const rows=result.receivers;
+    byId("receiverCount").textContent=rows.length+" connected";
+    receiverHint.textContent=rows.length?"":"Connect an SDR and reopen settings.";
+    byId("receiverOrder").hidden=rows.length<2 || rows.every(row=>row.unique);
+    rows.forEach((row,i)=>{
+      const label=document.createElement("label"),text=document.createElement("span");
+      const detail=document.createElement("small"),select=document.createElement("select");
+      text.textContent="SDR "+(i+1)+" · "+row.name;
+      detail.textContent=(row.unique?"Serial "+row.serial:"USB order "+(i+1))+" · "+row.activity;
+      text.append(detail);
+      select.append(new Option("TV & radio","both"),new Option("TV only","tv"),new Option("Radio only","radio"));
+      select.value=select.dataset.initial=row.role;
+      select.dataset.receiver=row.id;
+      label.append(text,select);
+      receiverList.append(label);
+    });
+  };
+}
 byId("openAdvanced").onclick=()=>{
+  findButton.disabled=!powered;
   recorder.edit();
   previewGain=manualGain;
   gainMode.value=manualGain===null?"auto":"manual";
   positionGain(manualGain);
   renderGain();
   advanced.showModal();
+  advanced.querySelector(".settingsBody").scrollTop=0;
+  receiverSettings();
 };
 function finishGain(save) {
   clearTimeout(gainTimer);
@@ -1268,65 +1427,471 @@ function finishGain(save) {
   sendGain(manualGain);
   advanced.close();
 }
-byId("saveGain").onclick=()=>finishGain(true);
-byId("cancelGain").onclick=()=>finishGain(false);
-advanced.oncancel=e=>{e.preventDefault();finishGain(false)};
-const bankButton=byId("bank");
-bankButton.setAttribute("role","button");
-bankButton.setAttribute("aria-haspopup","dialog");
-bankButton.tabIndex=0;
-bankButton.title="Choose or edit preset groups";
-bankButton.onclick=manage;
-bankButton.onkeydown=event=>{
-  if(event.key==="Enter" || event.key===" ") {event.preventDefault();manage()}
+byId("saveGain").onclick=()=>{
+  const changes=[...receiverList.querySelectorAll("select")].filter(s=>s.value!==s.dataset.initial);
+  if(changes.length) receiverSettings(Object.fromEntries(changes.map(s=>[s.dataset.receiver,s.value])));
+  else finishGain(true);
 };
-const manageLink=document.createElement("button");
-manageLink.id="manageLink";
-manageLink.textContent="Manage channels and groups";
-manageLink.onclick=()=>{editor.close();manage()};
-editor.append(manageLink);
+byId("cancelGain").onclick=()=>finishGain(false);
+advanced.oncancel=e=>{e.preventDefault();if(!byId("cancelGain").disabled) finishGain(false)};
+advanced.addEventListener("close",()=>{receiverRequest?.close();receiverRequest=null});
+const groupPicker=document.createElement("div");
+groupPicker.id="groupPicker";
+groupPicker.className="channelPicker";
+const radioGroups=document.createElement("select");
+radioGroups.id="radioGroups";
+radioGroups.setAttribute("aria-label","Choose radio group");
+byId("bank").before(groupPicker);
+groupPicker.append(byId("bank"),radioGroups);
+// Use the same supported demodulators as the frequency dialog.
+const modePicker=document.createElement("div");
+modePicker.id="modePicker";
+modePicker.className="channelPicker";
+const modeLabel=document.createElement("span");
+const radioMode=document.createElement("select");
+radioMode.id="radioMode";
+radioMode.setAttribute("aria-label","Reception mode");
+radioMode.title="Change listening mode for this frequency";
+for(const option of directMode.options) {
+  if(!option.value) continue;
+  const name=({WFM:"FM (wide)",NFM:"NFM (narrow)"})[option.value] || option.text;
+  radioMode.add(new Option(name,option.value));
+}
+modePicker.append(modeLabel,radioMode);
+groupPicker.after(modePicker);
+function syncRadioMode() {
+  const mode=bank.channels[selected-1].mode;
+  modeLabel.textContent=mode==="WFM"?"FM":mode;
+  if(!(hasOpenSelector && radioMode.matches(":open")) && radioMode.value!==mode)
+    radioMode.value=mode;
+}
+radioMode.onblur=syncRadioMode;
+radioMode.onchange=()=>{
+  const mode=radioMode.value;
+  const current=bank.channels[selected-1];
+  if(!powered || survey || !mode || mode===current.mode) {syncRadioMode();return}
+  enableAudio();
+  if(manual) {tuneDirect(current.hz,mode);return}
+  // Keep the channel name and position in the wheel. Never publish a temporary
+  // mode or carry a DAB service ID into a different demodulator.
+  const original=library[bankIndex];
+  bank=original;
+  modeOverride=mode!==original.channels[selected-1].mode;
+  if(modeOverride) {
+    bank={...original,channels:original.channels.slice()};
+    const channel={...current,mode};
+    delete channel.sid;
+    bank.channels[selected-1]=channel;
+  }
+  flush();
+  buildPlans();
+  tune(selected,true);
+};
+let menuLibrary=null;
+function syncGroupPicker() {
+  // Keep a native menu stable if a scan moves on or another browser edits a group.
+  if(hasOpenSelector && radioGroups.matches(":open")) return;
+  if(menuLibrary!==library) {
+    radioGroups.replaceChildren(...library.map(g=>new Option(g.name,g.name)));
+    menuLibrary=library;
+  }
+  if(radioGroups.selectedIndex!==bankIndex) radioGroups.selectedIndex=bankIndex;
+}
+radioGroups.onchange=()=>{
+  const index=library.findIndex(g=>g.name===radioGroups.value);
+  if(powered && index>=0 && index!==bankIndex) {
+    enableAudio();
+    const dest=library[index];
+    activate(index,dest.channels[dest.selected-1]?dest.selected:populated(dest)[0]);
+  }
+  syncGroupPicker();
+};
+radioGroups.onblur=syncGroupPicker;
+byId("manageLink").onclick=()=>manage();
+byId("closeAdvanced").onclick=()=>{if(!byId("cancelGain").disabled) finishGain(false)};
+const helpBox=byId("settingsHelp");
+let helpTarget=null;
+function hideInfo() {
+  helpTarget?.setAttribute("aria-expanded","false");
+  helpTarget=null;
+  helpBox.hidden=true;
+}
+function showInfo(button) {
+  hideInfo();
+  helpTarget=button;
+  button.setAttribute("aria-expanded","true");
+  const mode=button.closest("#recordMode")?byId("recordHint").textContent+" ":"";
+  helpBox.textContent=mode+button.dataset.help;
+  helpBox.hidden=false;
+  const rect=button.getBoundingClientRect(),box=advanced.getBoundingClientRect();
+  const width=helpBox.offsetWidth, height=helpBox.offsetHeight;
+  const left=Math.min(box.width-width-12,Math.max(10,rect.left-box.left+15-width/2));
+  let top=rect.bottom-box.top+4;
+  if(top+height>box.height-10) top=rect.top-box.top-height-6;
+  helpBox.style.left=left+"px";
+  helpBox.style.top=Math.max(8,top)+"px";
+}
+for(const button of advanced.querySelectorAll(".info")) {
+  button.setAttribute("aria-controls",helpBox.id);
+  button.setAttribute("aria-expanded","false");
+  button.setAttribute("aria-describedby",helpBox.id);
+  button.onpointerenter=e=>{if(e.pointerType==="mouse") showInfo(button)};
+  button.onpointerleave=e=>{if(e.pointerType==="mouse" && helpTarget===button) hideInfo()};
+  button.onfocus=()=>{if(button.matches(":focus-visible")) showInfo(button)};
+  button.onblur=()=>{if(helpTarget===button) hideInfo()};
+  button.onclick=e=>{
+    if(helpTarget===button && e.pointerType==="touch") hideInfo();
+    else showInfo(button);
+  };
+}
+advanced.addEventListener("pointerdown",e=>{if(!e.target.closest(".info")) hideInfo()});
+advanced.addEventListener("keydown",e=>{
+  if(e.key==="Escape" && helpTarget) {e.preventDefault();hideInfo()}
+});
+advanced.querySelector(".settingsBody").addEventListener("scroll",hideInfo);
+advanced.addEventListener("close",hideInfo);
+window.addEventListener("resize",hideInfo);
 
-// Only the selected channel contributes to this trace. The receiver still
-// observes neighbouring presets for scanning and interference rejection.
+// A full-window row travels separately from audio and station metadata.
+// The tuner centre can be deliberately offset from the selected channel.
 const trace=document.createElement("canvas");
 trace.width=40;
 trace.height=120;
 trace.setAttribute("aria-hidden","true");
-const traceScale=document.createElement("div");
+const traceScale=document.createElement("button");
 traceScale.className="traceScale";
-waterfall.replaceChildren(traceScale,trace);
+traceScale.innerHTML='<span></span><span></span><span></span>';
+const tracePlot=document.createElement("button");
+tracePlot.className="tracePlot";
+const marker=document.createElement("i");
+marker.setAttribute("aria-hidden","true");
+tracePlot.append(trace,marker);
+waterfall.replaceChildren(traceScale,tracePlot);
 const traceCtx=trace.getContext("2d",{alpha:false});
-const traceLine=traceCtx.createImageData(trace.width,1);
-let traceKey="";
+let traceLine=traceCtx.createImageData(trace.width,1);
+let traceKey="",wideView=saved.wideView!==false,windowCentre=0,windowSpan=0;
+// The marker, preset guides and hit testing all use the displayed RF window.
+// Keep just the painted intensity rows, never the associated audio buffers.
+const traceRows=[];
+const guides=document.createElement("span"),cursor=document.createElement("span");
+guides.className="traceGuides";
+cursor.className="traceCursor";
+cursor.hidden=true;
+cursor.append(document.createElement("span"));
+tracePlot.append(guides,cursor);
+tracePlot.type="button";
+tracePlot.setAttribute("aria-label","Tune a signal on the waterfall. Press Enter to enter a frequency.");
+let traceRange=null,pressed=null;
+const headerMeasure=document.createElement("canvas").getContext("2d");
+headerMeasure.font="700 10px Arial,sans-serif";
+guides.setAttribute("aria-hidden","true");
+const markerButton=document.createElement("button");
+markerButton.id="toggleMarkers";
+markerButton.type="button";
+markerButton.setAttribute("aria-controls","waterfall");
+byId("favourites").after(markerButton);
+controlIcon(markerButton.id,"markers","Waterfall preset markers");
+function updateMarkerButton() {
+  markerButton.setAttribute("aria-pressed",String(showMarkers));
+  markerButton.title=showMarkers?"Hide waterfall preset markers":"Show waterfall preset markers";
+}
+updateMarkerButton();
+markerButton.onclick=()=>{
+  showMarkers=!showMarkers;
+  updateMarkerButton();
+  drawPresetGuides();
+  saveSettings();
+};
+function drawPresetGuides() {
+  // Only the overlay is optional. Keep the tuning cursor and preset snap active.
+  if(!showMarkers) {
+    if(guides.childElementCount) guides.replaceChildren();
+    tracePlot.classList.remove("hasGuides");
+    return;
+  }
+  if(!traceRange || waterfall.hidden) return;
+  const width=tracePlot.clientWidth;
+  if(!width) return;
+  const {presets,left,span}=traceRange;
+  const occupied=[];
+  // Reserve the tuned label first. All saved frequencies keep their lines
+  // even if some names have to wait until the user zooms in.
+  const items=presets.map(c=>({
+    c, x:Math.min(width-1,Math.round(width*(c.hz-left)/span))
+  })).sort((a,b)=>Number(b.c.n===selected)-Number(a.c.n===selected) || a.x-b.x);
+  tracePlot.classList.toggle("hasGuides",items.length>0);
+  guides.replaceChildren(...items.map(({c,x})=>{
+    const line=document.createElement("span");
+    line.style.left=x+"px";
+    const name=c.name || "CH "+pad(c.n);
+    const size=Math.min(width,116,Math.ceil(headerMeasure.measureText(name).width)+7);
+    const start=Math.max(0,Math.min(width-size,Math.round(x-size/2)));
+    const end=start+size;
+    if(!occupied.some(([a,b])=>start<b+3 && end+3>a)) {
+      occupied.push([start,end]);
+      const tag=document.createElement("b");
+      tag.dataset.preset=c.n;
+      tag.textContent=name;
+      tag.style.left=(start-x)+"px";
+      tag.style.width=size+"px";
+      line.append(tag);
+    }
+    return line;
+  }));
+}
+new ResizeObserver(drawPresetGuides).observe(tracePlot);
+
+function plotRange(left,span,wide,mode,sourceLeft,sourceSpan) {
+  const group=library[bankIndex];
+  if(traceRange && traceRange.selected===selected && traceRange.group===group && traceRange.left===left &&
+     traceRange.sourceLeft===sourceLeft && traceRange.sourceSpan===sourceSpan &&
+     traceRange.span===span && traceRange.wide===wide && traceRange.mode===mode) return;
+  cursor.hidden=true;
+  const visible=new Map();
+  group.channels.forEach((c,i)=>{
+    if(c && c.hz>=left && c.hz<=left+span && (!visible.has(c.hz) || i+1===selected))
+      visible.set(c.hz,{...c,n:i+1});
+  });
+  const presets=Array.from(visible.values());
+  traceRange={group,left,span,wide,mode,presets,sourceLeft,sourceSpan,selected};
+  drawPresetGuides();
+}
+function plotReady() {
+  return powered && connected && !tvPaused && !survey && !waterfall.hidden &&
+    !tuneTimer && tuned && tuned===desired && traceRange && traceRows.length;
+}
+function plotTarget(e) {
+  if(!plotReady()) return null;
+  const {group,left,span,wide,mode,presets,sourceLeft,sourceSpan}=traceRange;
+  const box=tracePlot.getBoundingClientRect();
+  const tag=e.target.closest(".traceGuides b");
+  if(tag) {
+    const c=presets.find(item=>item.n===Number(tag.dataset.preset));
+    if(c) return {group,...c,name:c.name || "Channel "+pad(c.n)};
+  }
+  const area=trace.getBoundingClientRect();
+  const x=(e.clientX-box.left)/box.width,y=(e.clientY-area.top)/area.height;
+  if(x<0 || x>1 || y<0 || y>1) return null;
+  const current=bank.channels[selected-1];
+  // A DAB multiplex carries its stations together across the entire signal.
+  if(mode==="DAB") return {group,hz:current.hz,mode,name:channelName(selected),n:selected};
+  const touch=e.pointerType==="touch";
+  const perPixel=span/box.width;
+  let hz=left+x*span;
+  const voice=mode==="NFM" || mode==="AM";
+  // A thin carrier can be narrower than a finger. Look for a clear peak on
+  // the row that was actually tapped, including signals that have ended.
+  const row=traceRows[Math.floor(y*trace.height)];
+  if(wide && voice && row) {
+    const radius=Math.min(5500,(touch?9:3)*perPixel);
+    let best=92,peak=hz;
+    for(let i=Math.max(0,Math.floor((hz-sourceLeft-radius)*row.length/sourceSpan));
+        i<row.length && i*sourceSpan/row.length<=hz-sourceLeft+radius;i++) {
+      const bin=sourceLeft+(i+.5)*sourceSpan/row.length;
+      if(bin<left || bin>left+span) continue;
+      const score=row[i]-45*Math.abs(bin-hz)/radius;
+      if(score>best) {best=score;peak=bin}
+    }
+    hz=peak;
+  }
+  // Prefer the exact saved frequency over a rounded pixel coordinate.
+  const limit=wide?(mode==="WFM"?42000:5500):span*.012;
+  let distance=Math.min(limit,Math.max(wide && mode==="WFM"?Math.min(22000,span*.025):0,perPixel*(touch?9:3)));
+  let match;
+  for(const c of presets) {
+    const d=Math.abs(c.hz-hz);
+    if(d<=distance) {match=c;distance=d}
+  }
+  if(match) return {group,...match,name:match.name || "Channel "+pad(match.n)};
+  const step=wide && span>=100000?250:25;
+  hz=Math.max(25000000,Math.min(1750000000,Math.round(hz/step)*step));
+  return {group,hz,mode};
+}
+function previewTarget(e) {
+  const target=plotTarget(e);
+  cursor.hidden=!target;
+  if(!target) return;
+  const {left,span}=traceRange;
+  const x=(target.hz-left)/span;
+  cursor.style.left=(100*x)+"%";
+  cursor.classList.toggle("reverse",x>.5);
+  cursor.firstChild.textContent=(target.name?target.name+" · ":"")+(target.hz/1e6).toFixed(6)+" MHz";
+}
+tracePlot.onpointerdown=e=>{
+  pressed=null;
+  if(!e.isPrimary || e.button!==0) return;
+  pressed={x:e.clientX,y:e.clientY,target:plotTarget(e)};
+};
+tracePlot.onpointermove=e=>{
+  if(pressed && Math.hypot(e.clientX-pressed.x,e.clientY-pressed.y)>9) pressed.target=null;
+  if(e.pointerType!=="touch") previewTarget(e);
+};
+tracePlot.onpointerleave=()=>cursor.hidden=true;
+tracePlot.onpointercancel=()=>{pressed=null;cursor.hidden=true};
+tracePlot.onclick=e=>{
+  const target=pressed?.target;
+  pressed=null;
+  cursor.hidden=true;
+  if(!powered || survey || tvPaused) return;
+  if(!e.detail) {showTuning((bank.channels[selected-1].hz/1e6).toFixed(6));return}
+  if(!target || !connected || !library.includes(target.group)) return;
+  clearTimeout(editTimer);
+  editTimer=0;
+  const {group,hz,mode,n}=target;
+  if(n && group.channels[n-1]?.hz===hz) activate(library.indexOf(group),n);
+  else tuneDirect(hz,mode,library.indexOf(group));
+};
+
+// Keep the original pixels and history. Only the horizontal viewport changes.
+let zoomSpan=Number.isFinite(saved.zoomSpan) && saved.zoomSpan>0 ? saved.zoomSpan : 0;
+let zoomFocus=null,zoomStation=null,zoomSave,pinch=null;
+const clampZoom=(value,low,high)=>Math.max(low,Math.min(high,value));
+function zoomAt(factor,from,to=from) {
+  if(!plotReady() || !Number.isFinite(factor) || factor<=0) return;
+  const {left,span,wide,sourceSpan,mode}=traceRange;
+  if(wideView && !wide) return;
+  const limit=wide ? (mode==="DAB"?256000:mode==="RF"?125000:mode==="WFM"?50000:12500) : sourceSpan/2;
+  const next=clampZoom(span*factor,limit,wide?sourceSpan:Infinity);
+  const focus=left+from*span+(.5-to)*next;
+  zoomSpan=wide && next>=sourceSpan ? 0 : next;
+  zoomFocus=zoomSpan ? focus : null;
+  cursor.hidden=true;
+  pressed=null;
+  if(!wide && next>sourceSpan) {
+    // Leave the high-resolution single-channel feed only when zooming past its edges.
+    wideView=true;
+    windowSpan=0;
+    requestSpectrum();
+  } else syncTrace();
+  clearTimeout(zoomSave);
+  zoomSave=setTimeout(()=>saveSettings(),300);
+}
+function plotFraction(x) {
+  const rect=tracePlot.getBoundingClientRect();
+  return clampZoom((x-rect.left)/rect.width,0,1);
+}
+waterfall.addEventListener("wheel",e=>{
+  if(!e.deltaY || !plotReady()) return;
+  e.preventDefault();
+  const units=e.deltaMode===1?32:e.deltaMode===2?120:1;
+  const delta=clampZoom(e.deltaY*units*(e.ctrlKey ? .01 : .003),-.6,.6);
+  zoomAt(Math.exp(delta),plotFraction(e.clientX));
+  if(tracePlot.contains(e.target)) previewTarget(e);
+},{passive:false});
+function fingerPair(touches) {
+  const [a,b]=touches;
+  return {distance:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY)),
+          x:plotFraction((a.clientX+b.clientX)/2)};
+}
+tracePlot.addEventListener("touchstart",e=>{
+  if(e.touches.length<2) return;
+  if(e.cancelable) e.preventDefault();
+  pressed=null;
+  cursor.hidden=true;
+  pinch=fingerPair(e.touches);
+},{passive:false});
+tracePlot.addEventListener("touchmove",e=>{
+  if(!pinch || e.touches.length!==2) return;
+  if(e.cancelable) e.preventDefault();
+  const next=fingerPair(e.touches);
+  zoomAt(pinch.distance/next.distance,pinch.x,next.x);
+  pinch=next;
+},{passive:false});
+function endPinch(e) {
+  if(!pinch) return;
+  if(e.cancelable) e.preventDefault();
+  pressed=null;
+  if(!e.touches.length) pinch=null;
+}
+tracePlot.addEventListener("touchend",endPinch,{passive:false});
+tracePlot.addEventListener("touchcancel",endPinch,{passive:false});
+
 function clearTrace() {
+  traceRows.length=0;
+  cursor.hidden=true;
   traceCtx.fillStyle="#081625";
   traceCtx.fillRect(0,0,trace.width,trace.height);
+}
+function requestSpectrum() {
+  if(socket?.readyState===WebSocket.OPEN)
+    socket.send(!waterfall.hidden && wideView?"waterfall:wide":"waterfall:off");
 }
 function syncTrace() {
   if(waterfall.hidden) return;
   const {hz,mode}=bank.channels[selected-1];
-  const offset=corrections[selected-blockStart(selected)-1];
-  const key=JSON.stringify([bank.name,selected,hz,mode]);
-  const centre=((hz+offset)/1e6).toFixed(6)+" MHz";
-  if(key===traceKey) {
-    traceScale.children[1].textContent=centre;
-    return;
+  const actual=hz+(corrections[selected-blockStart(selected)-1]||0);
+  const wide=wideView && windowSpan>0;
+  const key=wide ? windowCentre+"/"+windowSpan : JSON.stringify([bank.name,selected,hz,mode]);
+  if(key!==traceKey) {
+    clearTrace();
+    traceKey=key;
   }
-  traceKey=key;
-  clearTrace();
-  waterfall.dataset.channel=manual?"manual":selected;
-  waterfall.setAttribute("aria-label","Live waterfall for "+channelName(selected)+", "+frequency(selected));
   const half=({WFM:100,RF:250,DAB:500})[mode]||6.25;
-  traceScale.replaceChildren();
-  for(const text of ["−"+half+" kHz",centre,"+"+half+" kHz"]) {
-    const label=document.createElement("span");
-    label.textContent=text;
-    traceScale.append(label);
+  const sourceSpan=wide?windowSpan:half*2000;
+  const sourceLeft=(wide?windowCentre:actual)-sourceSpan/2;
+  const station=bank.name+"/"+hz+"/"+mode;
+  if(zoomStation!==station) {
+    zoomStation=station;
+    zoomFocus=null;
   }
+  const span=zoomSpan?Math.min(sourceSpan,zoomSpan):sourceSpan;
+  const cropped=span<sourceSpan;
+  const left=cropped?clampZoom((zoomFocus??actual)-span/2,sourceLeft,sourceLeft+sourceSpan-span):sourceLeft;
+  trace.style.transform=cropped?"translateX("+((sourceLeft-left)*100/span)+"%) scaleX("+(sourceSpan/span)+")":"";
+  plotRange(left,span,wide,mode,sourceLeft,sourceSpan);
+  const pos=(actual-left)/span;
+  marker.hidden=pos<0 || pos>1;
+  marker.style.left=(100*pos)+"%";
+  waterfall.dataset.channel=manual?"manual":selected;
+  const frequencyLabel=(actual/1e6).toFixed(6)+" MHz";
+  const range=span>=1e6?Number((span/1e6).toFixed(3))+" MHz":Number((span/1000).toFixed(2))+" kHz";
+  const digits=span<100000?5:3;
+  const text=wide || cropped ? [(left/1e6).toFixed(digits),cropped?range:frequencyLabel,((left+span)/1e6).toFixed(digits)] :
+                    ["−"+half+" kHz",frequencyLabel,"+"+half+" kHz"];
+  for(let i=0;i<3;i++) {
+    const cell=traceScale.children[i];
+    if(cell.textContent!==text[i]) cell.textContent=text[i];
+  }
+  waterfall.setAttribute("aria-label","Waterfall for "+channelName(selected)+", "+frequencyLabel+", span "+range);
+  const zoomed=!wideView || cropped;
+  traceScale.title=range+" span · "+(zoomed?"Show full receiver span":"Zoom in to channel")+" · Scroll or pinch to zoom";
+  traceScale.setAttribute("aria-label",traceScale.title);
+  traceScale.classList.toggle("zoomed",zoomed);
+}
+traceScale.onclick=()=>{
+  const reset=wideView && zoomSpan>0;
+  zoomSpan=0;
+  zoomFocus=null;
+  if(reset) syncTrace();
+  else {
+    wideView=!wideView;
+    showWaterfall(true);
+  }
+  saveSettings();
+};
+function receiveSpectrum(frame) {
+  if(waterfall.hidden || !wideView || survey || tuneTimer || !tuned || tuned!==desired) return;
+  const view=new DataView(frame);
+  const centre=view.getUint32(4,true),span=view.getUint32(8,true);
+  if(!((span===1000000 && frame.byteLength===1012) || (span===2048000 && frame.byteLength===1036))) return;
+  if(centre!==windowCentre || span!==windowSpan) {
+    windowCentre=centre;
+    windowSpan=span;
+    syncTrace();
+  }
+  paintRow(new Uint8Array(frame,12));
 }
 function pushRow(frame) {
-  const offset=slots*2+(selected-blockStart(selected)-1)*trace.width;
-  const pixels=new Uint8Array(frame,offset,trace.width);
+  if(wideView && windowSpan) return;
+  const offset=slots*2+(selected-blockStart(selected)-1)*40;
+  paintRow(new Uint8Array(frame,offset,40));
+}
+function paintRow(pixels) {
+  if(trace.width!==pixels.length) {
+    trace.width=pixels.length;
+    traceLine=traceCtx.createImageData(trace.width,1);
+    clearTrace();
+  }
   for(let i=0;i<trace.width;i++) {
     const value=pixels[i]/255;
     const j=i*4;
@@ -1335,14 +1900,18 @@ function pushRow(frame) {
     traceLine.data[j+2]=62+value*285-Math.max(0,value-.61)*595;
     traceLine.data[j+3]=255;
   }
+  traceRows.unshift(pixels.slice());
+  if(traceRows.length>trace.height) traceRows.pop();
   traceCtx.drawImage(trace,0,1);
   traceCtx.putImageData(traceLine,0,0);
 }
 function showWaterfall(open) {
   waterfall.hidden=!open;
-  byId("toggle").textContent=open?"Hide waterfall":"Waterfall";
+  controlIcon("toggle","waterfall",open?"Hide waterfall":"Waterfall");
   byId("toggle").setAttribute("aria-expanded",String(open));
   traceKey="";
+  windowSpan=0;
+  requestSpectrum();
   syncTrace();
 }
 byId("toggle").onclick=()=>{
@@ -1405,6 +1974,10 @@ function receive(frame) {
       return;
     }
     offline(frame);return;
+  }
+  if(frame.byteLength>=12 && new DataView(frame).getUint32(0)===0x5746313a) {
+    receiveSpectrum(frame);
+    return;
   }
   // A block from the previous station still proves the receiver is alive.
   // Never play it, update meters or count it as a sample of the new station.
@@ -1519,14 +2092,15 @@ function updatePower(){
 function connect() {
   if(!powered) return;
   clearTimeout(reconnectTimer);
-  const ws=socket=new WebSocket("ws://"+streamHost+"/stream");
+  const ws=socket=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+streamHost+"/stream");
   socket.binaryType="arraybuffer";
-  ws.onopen=()=>{if(ws!==socket)return;requestedMonitor=null;requestAudio();sendGain(advanced.open?previewGain:manualGain);tuneWindow(true)};
+  ws.onopen=()=>{if(ws!==socket)return;requestedMonitor=null;requestAudio();requestSpectrum();sendGain(advanced.open?previewGain:manualGain);tuneWindow(true)};
   ws.onmessage=event=>{if(ws===socket) receive(event.data)};
-  ws.onclose=()=>{
+  ws.onclose=event=>{
     if(ws!==socket || !powered) return;
     gainSteps=[];appliedGain=null;renderGain();
-    offline(streamHost===location.host ? "Reconnecting to the scanner…" : "Start the receiver helper on this computer.");
+    offline(event.code===1013 ? event.reason :
+      streamHost===location.host ? "Reconnecting to the scanner…" : "Start the receiver helper on this computer.");
     reconnectTimer=setTimeout(connect,2000);
   };
 }
@@ -1617,7 +2191,7 @@ function publishLibrary(groups,base) {
   });
 }
 function connectLibrary() {
-  librarySocket=new WebSocket("ws://"+location.host+"/library");
+  librarySocket=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/library");
   librarySocket.onopen=()=>{
     librarySocket.send(JSON.stringify({action:"join",groups:library,
       migrate:!shared && !!(saved.groups || saved.stars?.length)}));
@@ -1727,7 +2301,7 @@ connectLibrary();
     panel.showModal();
     status.textContent="Checking receiver…";
     toggle.disabled=true;
-    const ws=connection=new WebSocket("ws://"+streamHost+"/home-tv");
+    const ws=connection=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+streamHost+"/home-tv");
     ws.onopen=()=>ws.send("status");
     ws.onmessage=e=>{
       if(ws!==connection) return;

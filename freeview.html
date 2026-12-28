@@ -55,20 +55,26 @@ body:has(#freeview[open]) {overflow:hidden}
 #tvDrum .tvProgramme {font-weight:450;font-size:.93em}
 #tvDrum .tvProgramme:not(:empty)::before {content:" – ";white-space:pre}
 @container (max-width:520px) {
+  #tvDrum .slot:not(.current) {height:55px}
   #tvDrum .slot>span {flex-direction:column;align-items:stretch}
   #tvDrum .tvProgramme {font-size:13px}
   #tvDrum .tvProgramme:not(:empty)::before {content:none}
 }
 #tvDrum[aria-disabled=true] {cursor:default;opacity:.6}
-#freeview .volume input {flex:1;min-width:50px;max-width:270px;margin:0}
+#freeview footer {display:grid;grid-template-columns:minmax(0,1fr) repeat(4,48px);gap:8px}
+#freeview footer .volume {display:grid;grid-template-columns:minmax(0,1fr) 52px 42px;min-width:0}
+#freeview .volume input {margin:0;width:100%;min-width:0}
 #freeview .volume output {text-align:right}
-#freeview footer button {flex:1 0 auto;min-height:44px}
-#freeview footer .volume {flex:4 1 210px}
-@container (max-width:665px) {
-  #freeview footer .volume {flex-basis:100%}
-}
-@container (max-width:360px) {
-  #freeview footer button {padding-inline:3px;font-size:12px}
+#freeview footer button:disabled {opacity:.4}
+#freeview footer #tvScan {color:var(--action)}
+#freeview footer #tvScan.scanning {background:#bd263b;color:white}
+#freeview header #tvGuideOpen {display:grid;place-items:center;min-height:36px;width:36px;padding:0;border:none;background:transparent}
+#tvGuideOpen svg {width:23px;height:23px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#tvGuideOpen:hover {background:var(--key)}
+@container(max-width:495px) {
+  #freeview footer {grid-template-columns:repeat(4,1fr);gap:0 4px}
+  #freeview footer .volume {grid-column:1/-1}
+  #freeview footer button {height:45px}
 }
 @media(min-width:600px) and (max-height:935px) {
   #freeview {padding:14px 16px 16px}
@@ -78,7 +84,7 @@ body:has(#freeview[open]) {overflow:hidden}
   #tvVideo {max-height:max(180px,calc(100dvh - 448px))}
   #tvQuick {margin-top:9px}
   #tvQuick button {min-height:46px}
-  #tvDrum .slot {height:37px;font-size:15px}
+  #tvDrum .slot {height:43px;font-size:15px}
   #tvDrum .slot.current {height:44px;font-size:18px}
   #tvStage {margin:9px 0}
   #freeview footer {margin-top:10px}
@@ -166,7 +172,7 @@ body:has(#freeview[open]) {overflow:hidden}
     <button id="tvMute" aria-pressed="false">Mute</button>
     <button id="tvFull">Fullscreen</button>
     <button id="tvMode" disabled>Amateur TV</button>
-    <button id="tvScan" class="main">Scan TV</button>
+    <button id="tvScan">Scan TV</button>
   </footer>
 </dialog>
 <dialog id="tvGuide" aria-labelledby="tvGuideTitle">

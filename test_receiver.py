@@ -1,5 +1,9 @@
 """Offline checks. No transmitter, recordings or USB device required."""
 import unittest
+import queue
+import struct
+import dab
+from receiver import waterfall_row
 import numpy as np
 from receiver import AUDIO, BLOCK, CENTER, CHANNELS, RATE, Receiver, RFHeadroom, DEFAULT_PLAN, decoder
 from scanner import Radio, parse_plan, parse_gain
@@ -20,6 +24,39 @@ def signal(block, frequencies):
     return x.astype(np.complex64)
 
 
+class TestWaterfall(unittest.TestCase):
+    def row(self,rx,span,width):
+        packet = waterfall_row(rx)
+        self.assertEqual(struct.unpack('<4sII',packet[:12]),(b'WF1:',rx.center,span))
+        self.assertEqual(len(packet),12+width)
+        return np.frombuffer(packet[12:],np.uint8)
+
+    def test_full_span_and_unmodified_audio(self):
+        for plan in (DEFAULT_PLAN, ((99_000_000,'WFM'),)+(None,)*15, ((99_000_000,'RF'),)+(None,)*15):
+            rx, baseline = decoder(plan), decoder(plan)
+            t = np.arange(BLOCK)/RATE
+            x = (np.exp(-2j*np.pi*200000*t)+np.exp(2j*np.pi*300000*t)).astype(np.complex64)
+            self.assertEqual(rx.frame(x),baseline.frame(x))
+            before = rx.waterfall_power.copy()
+            row = self.row(rx,RATE,1000)
+            self.assertGreater(row[300],200)
+            self.assertGreater(row[800],200)
+            self.assertLess(row[250],100)
+            np.testing.assert_array_equal(rx.waterfall_power,before)
+            self.assertEqual(rx.frame(x),baseline.frame(x))
+
+    def test_dab_includes_outer_carriers(self):
+        rx = decoder(((225648000,'DAB',49697),)+(None,)*15)
+        rx.failed = True
+        rx.rotation = 1
+        x = 100*np.exp(2j*np.pi*700000*np.arange(dab.BLOCK)/dab.RATE)
+        raw = (x.view(np.float64)+127.5).astype('u1')
+        self.assertIsNotNone(rx.feed(raw))
+        row = self.row(rx,dab.RATE,1024)
+        self.assertGreater(row[862],200)
+        self.assertLess(row[860],100)
+
+
 class TestScrolling(unittest.TestCase):
     def setUp(self):
         # No capture thread: exercise the server command queue between USB frames.
@@ -35,6 +72,20 @@ class TestScrolling(unittest.TestCase):
         socket = Mock()
         socket.recv.side_effect = [*commands, TimeoutError()]
         return self.radio.read_controls(socket, self.tab)
+
+    def test_wide_rows_only_for_subscribed_tabs(self):
+        self.radio.wide_tabs = set()
+        self.tab, other = queue.Queue(), queue.Queue()
+        self.radio.tabs = {self.tab: DEFAULT_PLAN, other: DEFAULT_PLAN}
+        message = (DEFAULT_PLAN,b'old')
+        self.assertEqual(self.read('waterfall:wide'),(None,False))
+        self.radio.broadcast(message,spectrum=b'wide')
+        self.assertEqual(self.tab.get_nowait(),message+(b'wide',))
+        self.assertEqual(other.get_nowait(),message)
+        self.read('waterfall:off')
+        self.radio.broadcast(message,spectrum=b'late')
+        self.assertEqual(self.tab.get_nowait(),message)
+        self.assertFalse(self.radio.wide_tabs)
 
     def test_scroll_uses_final_station_with_gain_and_squelch(self):
         plans = [json.dumps([[225648000,'DAB',sid]]+[None]*15)
@@ -88,11 +139,48 @@ class TestRFHeadroom(unittest.TestCase):
 
     def test_weak_am_and_other_modes_keep_auto(self):
         for plan,level,gains in [(self.plan,3,self.gains),(self.plan,127,[]),
-                                  (DEFAULT_PLAN,127,self.gains),([(95_000_000,'WFM')],4,self.gains)]:
+                                  (DEFAULT_PLAN,35,self.gains),(DEFAULT_PLAN,127,[]),
+                                  ([(433_000_000,'RF')],127,self.gains),([(95_000_000,'WFM')],4,self.gains)]:
             control = RFHeadroom(plan, gains)
             self.assertEqual(self.feed(control, level, 120), 0)
             self.assertEqual(control.setting, 'auto')
 
+
+    def test_pmr_sustained_overload_and_recovery(self):
+        control = RFHeadroom(DEFAULT_PLAN, self.gains)
+        self.assertEqual(self.feed(control,127,1),0)
+        self.assertEqual(self.feed(control,22,6),0)
+        self.assertEqual(control.setting,'auto')
+        self.assertEqual(self.feed(control,127,2),1)
+        self.assertEqual(control.setting,7.7)
+        self.assertEqual(self.feed(control,127,2),1)
+        self.assertEqual(control.setting,0)
+        self.assertEqual(self.feed(control,127,5),0)
+        self.assertEqual(self.feed(control,3,95),0)
+        self.assertEqual(self.feed(control,3,1),1)
+        self.assertEqual(control.setting,7.7)
+
+    def test_pmr_single_carrier_clipping_images(self):
+        # Model one channel 1 carrier hitting the ADC, then the same carrier
+        # after attenuation. No changes to the waterfall pixels or scanner gates.
+        control = RFHeadroom(DEFAULT_PLAN, self.gains)
+        t = np.arange(BLOCK)/RATE
+        carrier = np.exp(2j*np.pi*(CHANNELS[0]-CENTER)*t).astype(np.complex64)
+        noise = np.random.default_rng(17).normal(0,2,BLOCK*2)
+        def sample(amplitude):
+            raw = np.clip(128+noise+(amplitude*carrier).view(np.float32),0,255).astype('u1')
+            signal = (raw.astype(np.float32)-127.5).view(np.complex64)
+            changed = control.adjust(raw,signal)
+            rx = decoder(DEFAULT_PLAN)
+            rx.frame(signal)
+            row = np.frombuffer(waterfall_row(rx)[12:],np.uint8)
+            self.assertGreater(row[281],200)
+            return changed, np.count_nonzero(np.delete(row,np.s_[275:288])>160)
+        self.assertFalse(sample(240)[0])
+        changed,images = sample(240)
+        self.assertTrue(changed)
+        self.assertGreater(images,2)
+        self.assertEqual(sample(40),(False,0))
 
     def test_broadcast_bursts_and_recovery(self):
         control = RFHeadroom([(88_800_000, "WFM")], self.gains)

@@ -1,5 +1,6 @@
 """Receive one window of up to 40 analogue voice presets from an RTL-SDR."""
 from concurrent.futures import ThreadPoolExecutor
+import struct
 import numpy as np
 import dab
 from rds import ProgrammeService
@@ -123,6 +124,7 @@ class Receiver:
         # Estimate noise from a broad reference including both shoulders.
         # Clip nothing on the input. The median resists narrow carriers.
         power = np.abs(np.fft.fft(samples*self.window))**2
+        self.waterfall_power = power
         floor = max(float(np.median(power[self.reference]))/np.log(2),1e-12)
         columns = self.columns
         if self.afc:
@@ -218,6 +220,7 @@ class Broadcast:
         x = samples-samples.mean()
         power = abs(np.fft.fft(x*self.window))**2
         power[0] = power[1]
+        self.waterfall_power = power
         flags = np.zeros(self.n,dtype='u1')
         levels = np.zeros(self.n)
         pixels = np.zeros((self.n,40),dtype='u1')
@@ -270,13 +273,15 @@ def decoder(plan):
 
 
 class RFHeadroom:
-    """Keep enough headroom for broadcast FM and AM without gain pumping."""
+    """Keep enough headroom for broadcast FM, narrow FM and AM without gain pumping."""
     def __init__(self, plan, gains, manual=None):
         self.gains = sorted(set(gains))
         self.manual = manual
         self.digital = any(ch and ch[1]=='DAB' and len(ch)==3 for ch in plan)
         self.wide = any(ch and ch[1]=='WFM' for ch in plan)
-        self.protect = self.wide or any(ch and ch[1]=='AM' for ch in plan)
+        # Nearby handhelds can clip the input and produce evenly spaced
+        # images. Use AM's sustained overload and gradual recovery for NFM.
+        self.protect = self.wide or any(ch and ch[1] in ('AM','NFM') for ch in plan)
         self.setting = self.nearest(manual) if manual is not None and self.gains else 'auto'
         # Tuner AGC can change gain within an OFDM frame. Pick a stable step
         # before starting the decoder, leaving the null symbols intact.
@@ -342,7 +347,25 @@ def device_count():
         return 0
 
 
-def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, report_gain=None, device_index=0):
+def waterfall_row(receiver):
+    """Full tuner window, using the spectrum already calculated for this block."""
+    if isinstance(receiver,dab.Programme):
+        power = np.abs(receiver.waterfall_fft)**2
+        span, width = dab.RATE, 1024
+    else:
+        power = receiver.waterfall_power
+        span, width = RATE, 1000
+    # Suppress the tuner DC spike only in the display. Leave the demodulator
+    # and its power estimates untouched. Rotate after reducing to display bins.
+    row = power.reshape(width,-1).mean(axis=1)
+    row[0] = (row[1]+row[-1])*.5
+    floor = max(float(np.partition(row,width//5)[width//5]),1e-12)
+    pixels = np.clip(30+75*np.log10(row/floor+1e-10),0,255).astype('u1')
+    return struct.pack('<4sII',b'WF1:',receiver.center,span)+np.roll(pixels,width//2).tobytes()
+
+
+def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, report_gain=None,
+            device_index=0, wide_requested=None):
     """Keep multiple USB reads in flight while the previous block is decoded."""
     from rtlsdr import RtlSdr
     from rtlsdr.librtlsdr import librtlsdr
@@ -440,7 +463,12 @@ def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, rep
                         pending=worker.submit(change_gain)
                         return
                     packet = receiver.frame(samples,monitor=monitoring())
-                if publish((plan,packet)):
+                message = (plan,packet)
+                if wide_requested and wide_requested():
+                    keep = publish(message, spectrum=waterfall_row(receiver))
+                else:
+                    keep = publish(message)
+                if keep:
                     return
                 done = True
             except Exception as error:

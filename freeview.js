@@ -6,6 +6,8 @@
   const scanButton=byId("tvScan"), status=byId("tvStatus"), progress=byId("tvProgress");
   const wheel=byId("tvDrum"), meter=byId("tvMeter"), overlay=byId("tvOverlay");
   const retry=byId("tvRetry"), full=byId("tvFull"), level=byId("tvVolume"), mute=byId("tvMute");
+  controlIcon("tvFull","fullscreen","Fullscreen");
+  controlIcon("tvGuideOpen","guide","TV guide");
   for(let i=0;i<11;i++){
     const bar=document.createElement("i");
     bar.style.height=(4+i*1.25)+"px";
@@ -213,7 +215,7 @@
     level.value=Math.round(video.volume*100);
     byId("tvLevel").value=level.value+"%";
     mute.setAttribute("aria-pressed",video.muted);
-    mute.textContent=video.muted?"Unmute":"Mute";
+    controlIcon("tvMute",video.muted?"unmute":"mute",video.muted?"Unmute":"Mute");
   }
   level.oninput=()=>{
     video.volume=level.valueAsNumber/100;
@@ -291,7 +293,7 @@
     guideOpen.hidden=amateur;
     guideOpen.disabled=menu.disabled || amateur;
     mode.disabled=disabled;
-    mode.textContent=amateur?"Freeview":"Amateur TV";
+    controlIcon("tvMode",amateur?"freeview":"amateur",amateur?"Freeview":"Amateur TV");
     byId("tvBand").textContent=amateur?"UK Amateur TV":"UK Freeview TV";
     refreshGuide();
     wheel.setAttribute("aria-disabled",menu.disabled);
@@ -299,7 +301,8 @@
     renderQuick();
     progress.hidden=!busy;
     scanButton.disabled=disabled;
-    scanButton.textContent=busy?"Stop scan":amateur?"Scan ATV":"Scan TV";
+    scanButton.classList.toggle("scanning",busy);
+    controlIcon("tvScan",busy?"stop":"scan",busy?"Stop scan":amateur?"Scan ATV":"Scan TV");
   }
   function fail(message,automatic=false) {
     clearVideo();
@@ -367,8 +370,8 @@
       menu.add(new Option("No channels yet",""));
       renderChannel();
       if(amateur) show("ATV",found===0?"No amateur TV channels decoded. Try again when a station is on air.":
-        "Press Scan ATV to look for local amateur TV. Your Freeview channels stay saved.");
-      else show("TV","Connect a TV aerial, then press Scan TV.");
+        "Use the scan icon at the bottom right to find amateur TV. Your Freeview channels stay saved.");
+      else show("TV","Connect a TV aerial, then use the scan icon at the bottom right.");
       return;
     }
     if(amateur) {
@@ -436,7 +439,7 @@
   function connectTV() {
     if(!powered || !panel.open || tv) return;
     show("TV",attempts?"Reconnecting to Freeview…":"Connecting to TV receiver…");
-    const ws=tv=new WebSocket("ws://"+streamHost+"/freeview");
+    const ws=tv=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+streamHost+"/freeview");
     let unavailable="";
     ws.binaryType="arraybuffer";
     ws.onmessage=e=>{

@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from national import groups, consolidate, channel
+from national import groups, consolidate, channel, open_store
 from receiver import decoder, BLOCK, RATE, AUDIO
 from scanner import parse_plan
 from preset_store import PresetStore
@@ -57,7 +57,14 @@ class TestNational(unittest.TestCase):
 
     def test_groups(self):
         banks={g['name']:g['channels'] for g in groups()}
-        self.assertEqual(len(banks),17)
+        self.assertEqual(len(banks),18)
+        presets=[c for bank in banks.values() for c in bank if c]
+        self.assertEqual(len(presets),500)
+        self.assertFalse(any(c.get('quick') or c['star'] for c in presets))
+        self.assertEqual(len(banks['UK FM Radio']),34)
+        self.assertEqual(len(banks['UK DAB Radio']),106)
+        self.assertEqual(len(banks['ATC']),5)
+        self.assertTrue(all(c['mode']=='AM' for c in banks['ATC']))
         self.assertTrue(all(any(ch) for ch in banks.values()))
         self.assertEqual(sum(map(bool,banks['UK Marine'])),91)
         self.assertEqual(sum(map(bool,banks['UK Amateur radio'])),65)
@@ -85,6 +92,18 @@ class TestNational(unittest.TestCase):
         self.assertEqual(result[0]['channels'][59],fav)
         self.assertEqual(result[0]['channels'][-1]['hz'],150000000)
         self.assertEqual(consolidate(result),result)
+
+    def test_first_start_and_preservation_after_update(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'presets.json'
+            store=open_store(path)
+            self.assertTrue(path.exists())
+            initial,changed=store.transaction(dict(action='join'))
+            self.assertFalse(changed)
+            self.assertEqual(initial['groups'],groups())
+            custom=[dict(name='My bank',channels=[dict(channel(446006250),quick=[3])])]
+            saved,_=store.transaction(dict(action='save',revision=initial['revision'],groups=custom))
+            self.assertEqual(open_store(path).transaction(dict(action='join')),(saved,False))
 
     def test_ignore_old_web_cache(self):
         with tempfile.TemporaryDirectory() as directory:

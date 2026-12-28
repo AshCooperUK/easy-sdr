@@ -54,7 +54,7 @@ function downloadRecording(info,blob) {
 }
 
 function recordClip(hz,started,notify,failed) {
-  const ws=new WebSocket("ws://"+location.host+"/record");
+  const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/record");
   ws.binaryType="blob";
   const queue=[],parts=[];
   let info,done=false;
@@ -91,14 +91,18 @@ function recordClip(hz,started,notify,failed) {
   return {write:send,finish:()=>send("stop")};
 }
 
-function radioRecorder(badge,host) {
+function radioRecorder(host) {
   const key="easy-sdr-record-remote";
   let remote=false,armed=false,noticeTimer;
   try {remote=localStorage.getItem(key)==="true"} catch {}
   const toggle=document.createElement("button");
   toggle.id="record";
   toggle.textContent="Record";
-  badge.before(toggle);
+  const line=document.querySelector(".radio .screen .detail");
+  const tuning=document.createElement("div");
+  tuning.className="tuningLine";
+  tuning.append(...line.children);
+  line.append(tuning,toggle);
   const notice=document.createElement("div");
   notice.id="recordNotice";
   notice.setAttribute("role","status");
@@ -120,7 +124,7 @@ function radioRecorder(badge,host) {
   // The receiver owns Remote from the first block, even while listening
   // in this tab. Reconnecting is read-only until the user operates a control.
   function connectControl(){
-    const ws=control=new WebSocket("ws://"+host+"/remote-record");
+    const ws=control=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+host+"/remote-record");
     ws.onclose=()=>{
       version=null;
       if(state?.active) notify("Checking remote recording…",true);

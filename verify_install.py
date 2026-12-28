@@ -32,8 +32,10 @@ except InvalidStatus:
 group = dict(name='Persistence test',channels=[None]*18+[dict(name='Road',hz=27780000,mode='NFM',star=True)])
 with socket('/library') as ws:
     assert exchange(ws,{'action':'check'})=='ok'
-    if not Path('.scanner-data/presets.json').exists():
-        initial = json.loads(exchange(ws,dict(action='join',groups=[group])))
+    initial = json.loads(exchange(ws,dict(action='join',groups=[group])))
+    if initial['revision']==1:
+        assert len(initial['groups'])==18
+        assert sum(bool(c) for g in initial['groups'] for c in g['channels'])==500
         with socket('/library') as other:
             assert json.loads(exchange(other,dict(action='join'))) == initial
             assert initial['groups'][0]['name']=='UK PMR446'

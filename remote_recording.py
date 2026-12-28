@@ -268,7 +268,7 @@ class Remote:
                     self.stop()
                     return
 
-    def handle(self, socket):
+    def handle(self, socket, configure=None):
         last = None
         try:
             while True:
@@ -281,7 +281,7 @@ class Remote:
                 except TimeoutError:
                     continue
                 try:
-                    self.configure(json.loads(message))
+                    (configure or self.configure)(json.loads(message))
                     last = None
                 except (ValueError,KeyError,TypeError,AttributeError,IndexError,OverflowError):
                     socket.send(json.dumps(dict(self.status(),error='Invalid recording selection.')))

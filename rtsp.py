@@ -3,7 +3,6 @@ import base64
 import contextlib
 import hmac
 import ipaddress
-import queue
 import re
 import secrets
 import select
@@ -92,25 +91,23 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.lock = threading.Lock()
         self.session = ''
-        self.pipe = None
+        self.disconnected = threading.Event()
         self.worker = None
         try:
             self.serve()
         except (EOFError,KeyError,OSError,UnicodeError,ValueError,struct.error):
             pass
         finally:
-            if self.pipe is not None:
-                with contextlib.suppress(queue.Full):
-                    self.pipe.put_nowait(None)
+            if self.worker:
+                self.disconnected.set()
                 with contextlib.suppress(OSError):
                     self.connection.shutdown(socket.SHUT_RDWR)
-                if self.worker and self.worker.ident:
+                if self.worker.ident:
                     self.worker.join(timeout=2)
-                self.subscription.__exit__(None,None,None)
 
     def pump(self):
         try:
-            self.server.stream(self.pipe,self.item,self.packets.write)
+            self.server.hub.play(self.item,self.packets.write,self.disconnected.is_set)
         except OSError:
             pass
         finally:
@@ -163,12 +160,6 @@ class Handler(socketserver.StreamRequestHandler):
                 self.packets = Packets(n,self.send)
                 self.reply(extra=f'Transport: RTP/AVP/TCP;unicast;interleaved={n}-{n+1};ssrc={self.packets.ssrc:08X}\r\n')
             elif method=='PLAY' and self.session and not self.worker:
-                self.subscription = server.hub.subscribe(self.item)
-                try:
-                    self.pipe = self.subscription.__enter__()
-                except server.busy:
-                    self.reply('503 Service Unavailable')
-                    return
                 self.worker = threading.Thread(target=self.pump,daemon=True)
                 self.reply(extra='Range: npt=now-\r\n')
                 self.worker.start()
