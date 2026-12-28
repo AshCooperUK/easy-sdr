@@ -1,4 +1,4 @@
-name: Easy SDR platform checks
+name: Easy SDR Mac installer on macOS 26
 on:
   push:
     branches: ['check/platforms-*']
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, macos-15-intel]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     env:
@@ -59,37 +59,3 @@ jobs:
           node test_parallel_pmr.js
           python -c "import json,national; print(json.dumps(dict(groups=national.groups())))" | node test_parallel_windows.js
       - run: python -m unittest discover
-
-  docker:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    env:
-      SCANNER_PORT: '18086'
-      COMPOSE_PROJECT_NAME: sdrplatform
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Test the release package with Compose
-        run: |
-          python3 -c "import package_release as p; p.OUT.mkdir(exist_ok=True); p.build('Docker')"
-          python3 -m zipfile -e dist/Easy-SDR-Docker.zip 'Test Install'
-          cd 'Test Install'
-          export SCANNER_USER="$(id -u):$(id -g)"
-          sh 'Start Scanner.command'
-          docker compose exec -T scanner python - <verify_install.py
-          docker compose restart -t 1
-          docker compose up -d --wait
-          docker compose exec -T scanner python - <verify_install.py
-          docker compose down -t 1
-      - name: Test the installed image with read-only root and writable data
-        working-directory: Test Install
-        run: |
-          docker run --rm --read-only --tmpfs /tmp --tmpfs /app/.scanner-data:mode=1777 \
-            -u "$(id -u):$(id -g)" --network none -v "$PWD:/tests:ro" \
-            -w /app -e PYTHONPATH=/tests sdrplatform-scanner \
-            python -c 'import iptv,unittest,sys; assert iptv.__file__=="/app/iptv.py"; suite=unittest.defaultTestLoader.discover("/tests"); assert suite.countTestCases()>0; sys.exit(not unittest.TextTestRunner().run(suite).wasSuccessful())'
