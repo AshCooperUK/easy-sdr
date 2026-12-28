@@ -8,6 +8,7 @@ Extract one release package to a writable folder. Choose the named download unde
 | --- | --- |
 | **Easy-SDR-Windows-x64.zip** | Double-click **Start Scanner.cmd**. Python and the receiver helper are included. For Docker on Windows use **Start Docker.cmd** in this same package. |
 | **Easy-SDR-Linux-x64.tar.gz** | On a recent x86-64 Linux desktop with glibc, extract the archive, open a terminal inside **Easy-SDR** and run `./start-linux.sh`. The runtime and decoders are included. Keep the terminal open and press Ctrl+C to stop. |
+| **Easy-SDR-macOS.zip** | On Apple silicon or Intel, extract the ZIP and double-click **Start Mac.command**, or run `sh "Start Mac.command"` in Terminal. The first launch needs internet access to set up Python and dependencies. Docker is optional. Keep Terminal open and press Control-C to stop. |
 | **Easy-SDR-Docker.zip** | With Docker, Compose and curl installed on Linux or macOS, run `sh "Start Scanner.command"` in the extracted folder. The first build needs internet access. Linux supports direct USB. macOS uses a host helper. |
 
 Open [Easy SDR](http://127.0.0.1:8080/) on that computer. [Connection test](http://127.0.0.1:8080/check) includes a demo if no dongle is connected. Fresh installs include 18 radio groups and 500 presets. Updates keep your saved library and quick favourites. The ATC group and some FM and DAB stations are regional examples from East Anglia. Use **Find local** to add stations in your area. To copy your own, use Export JSON and Import file.
@@ -35,7 +36,7 @@ To support local aliases, let the proxy forward home-network GET requests for `/
 
 Click or tap the large radio channel name to see every saved preset in the current group. Choose one to stop scanning and tune directly to it. The list keeps your preset numbers, skips empty slots and shows the current FM or DAB programme when available. The thumbwheel and the separate frequency entry still work.
 
-The live scanner starts new libraries with 17 UK and international groups. Press **Scan groups** beside **Scan all**, tick the groups you want, then press **Save & scan**. The scanner visits each populated preset in number order, finishes the group and moves to the next selected group. It repeats after the last one. A voice call detected ahead of the current preset can interrupt the sweep. The scanner resumes where it left off after the reply delay. **Skip** continues the sweep, and **Hold** pauses the scan on the current channel and stays highlighted. Press **Hold** again to resume, or **Stop scan** to end the scan.
+The live scanner starts new libraries with 18 UK and international groups. Press **Scan groups** beside **Scan all**, tick the groups you want, then press **Save & scan**. The scanner visits each populated preset in number order, finishes the group and moves to the next selected group. It repeats after the last one. A voice call detected ahead of the current preset can interrupt the sweep. The scanner resumes where it left off after the reply delay. **Skip** continues the sweep, and **Hold** pauses the scan on the current channel and stays highlighted. Press **Hold** again to resume, or **Stop scan** to end the scan.
 
 Open **Advanced settings → Channels & streaming → Find local** to search for nearby signals. Review the results, add them and press **Save & use**. If another tab tunes the same dongle, select the desired channel again in the tab you want to use.
 
@@ -50,6 +51,10 @@ The browser plays mono audio. RF is a silent signal-strength view. [Channel sour
 Press **Record** below the signal meter. Red means the radio is listening for conversations. The dot turns into a square while recording. Three seconds of quiet finish the MP3 and leave the radio ready for the next call. Press **Record** again to finish immediately and switch recording off.
 
 In **Advanced settings → Recording**, choose **Local** or **Remote**, then press **Save**. This preference is remembered by the browser.
+
+Open **Activity** (the pulse icon beside Freeview TV) to play, download or delete completed **Remote** recordings. Filter by date or frequency, or select a bar to open a busy channel. Activity reads from the receiver that made the recordings, including when a separate helper handles USB. Local downloads stay in your browser's download folder.
+
+**Scan all** monitors the 16 PMR446 channels together, or all 40 channels of a UK, US or CEPT CB group together. Wider groups are scanned in batches. Overlapping calls get separate MP3s when recording is armed. Automatic gain remembers stable settings for each receiver and tuning group, with overload protection still active.
 
 * **Local** is the default. Each completed conversation downloads automatically as one MP3 using the browser’s normal download settings. Keep the tab open until the download starts. Allow multiple downloads if the browser prompts. The server keeps no copy.
 * **Remote** saves MP3 files on the receiver computer. In direct USB Docker mode this is the persistent Docker data directory. With a separate USB helper, this is the helper's data directory. An example path is `.scanner-data/recordings/446.00625 MHz/446.00625 MHz - 01-23-45-27-12-2026.mp3`. Duplicate names get a number.

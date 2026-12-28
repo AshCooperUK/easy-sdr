@@ -25,20 +25,39 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
       - run: |
           python -m pip install --only-binary=:all: -r requirements.txt imageio-ffmpeg==0.8.2 sdrnative==0.1.0
-      - name: Compile the native Mac decoders
+      - name: Start the packaged Mac application and test its bundled setup
         if: runner.os == 'macOS'
         run: |
           sh -n "Start Scanner.command"
-          python build_dab.py
-          python build_datv.py
+          python -c "import package_release as p; p.OUT.mkdir(exist_ok=True); p.build('macOS')"
+          unzip -q dist/Easy-SDR-macOS.zip -d 'Mac Install'
+          cd 'Mac Install'
+          ./Start\ Mac.command --no-open &
+          app=$!
+          trap 'kill "$app" 2>/dev/null || true' EXIT
+          for attempt in {1..300}; do
+            kill -0 "$app"
+            if curl -fs --max-time 2 http://127.0.0.1:8080/ready | grep -qx 'Easy SDR 4 local'; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/ready | grep -qx 'Easy SDR 4 local'
+          .mac-helper/env/bin/python -c "import mutagen,rtlsdr,sdrnative; from websockets.sync.client import connect; c=connect('ws://127.0.0.1:8080/activity',origin='http://127.0.0.1:8080',proxy=None); c.send('list'); assert c.recv(timeout=5)=='{\"clips\":[]}'; c.close()"
           ./dab-worker 0 </dev/null
+          test -x ./datv-worker
+          cp dab-worker datv-worker ..
       - name: Check receiver libraries and front panel
         run: |
           python -c "import rtlsdr, sdrnative, scanner, platform; print(platform.machine(), scanner.READY)"
           node test_player.js
           node test_recording.js
+          node --check activity.js
+          node test_parallel_pmr.js
+          python -c "import json,national; print(json.dumps(dict(groups=national.groups())))" | node test_parallel_windows.js
       - run: python -m unittest discover
 
   docker:

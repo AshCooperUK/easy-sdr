@@ -277,6 +277,8 @@ class RFHeadroom:
     def __init__(self, plan, gains, manual=None):
         self.gains = sorted(set(gains))
         self.manual = manual
+        self.profile_key = None
+        self.overloaded = False
         self.digital = any(ch and ch[1]=='DAB' and len(ch)==3 for ch in plan)
         self.wide = any(ch and ch[1]=='WFM' for ch in plan)
         # Nearby handhelds can clip the input and produce evenly spaced
@@ -313,7 +315,8 @@ class RFHeadroom:
             return False
         clipped = np.count_nonzero((raw == 0) | (raw == 255)) / raw.size
         power = np.mean(samples.real**2 + samples.imag**2)
-        self.hot = self.hot+1 if clipped > .002 or power > 84**2 else 0
+        self.overloaded = clipped > .002 or power > 84**2
+        self.hot = self.hot+1 if self.overloaded else 0
         low = 5 if self.wide else 7
         self.quiet = self.quiet+1 if power < low**2 and clipped < .0001 else 0
         # Short FM overloads can recur several blocks apart. Do not wait for
@@ -365,7 +368,7 @@ def waterfall_row(receiver):
 
 
 def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, report_gain=None,
-            device_index=0, wide_requested=None):
+            device_index=0, wide_requested=None, gain_history=None):
     """Keep multiple USB reads in flight while the previous block is decoded."""
     from rtlsdr import RtlSdr
     from rtlsdr.librtlsdr import librtlsdr
@@ -381,7 +384,15 @@ def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, rep
             return
         receiver = decoder(plan)
         sdr.sample_rate = dab.RATE if isinstance(receiver,dab.Programme) else RATE
-        headroom = RFHeadroom(plan, sdr.valid_gains_db, gain_request())
+        history = gain_history() if gain_history else None
+
+        def automatic_control(target, manual):
+            control = RFHeadroom(target, sdr.valid_gains_db, manual)
+            if history:
+                history.restore(control, target)
+            return control
+
+        headroom = automatic_control(plan, gain_request())
         sdr.gain = headroom.setting
         if report_gain:
             report_gain(headroom)
@@ -402,7 +413,7 @@ def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, rep
                 sdr.sample_rate = dab.RATE if wide else RATE
             if changed_rate or updated.center != receiver.center:
                 sdr.center_freq = updated.center
-            control = RFHeadroom(target, sdr.valid_gains_db, gain)
+            control = automatic_control(target, gain)
             if control.setting != headroom.setting:
                 sdr.gain = control.setting
             return target, updated, control, 16 if changed_rate or wide else 4 if target!=plan else 2
@@ -457,9 +468,14 @@ def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, rep
                     packet = receiver.feed(raw)
                     if packet is None:
                         return
+                    if history:
+                        history.observe(headroom, writer.submit, decoded=bool(receiver.stations))
                 else:
                     samples = (raw.astype(np.float32)-127.5).view(np.complex64)
-                    if headroom.adjust(raw, samples):
+                    changed = headroom.adjust(raw, samples)
+                    if history:
+                        history.observe(headroom, writer.submit, changed=changed)
+                    if changed:
                         pending=worker.submit(change_gain)
                         return
                     packet = receiver.frame(samples,monitor=monitoring())
@@ -475,7 +491,8 @@ def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, rep
                 failure = error
             sdr.cancel_read_async()
 
-        with ThreadPoolExecutor(max_workers=1) as worker:
+        # Slow storage must never stall the USB callback or a gain correction.
+        with ThreadPoolExecutor(max_workers=1) as worker, ThreadPoolExecutor(max_workers=1) as writer:
             try:
                 sdr.read_bytes_async(on_read, BLOCK*2)
             except OSError:

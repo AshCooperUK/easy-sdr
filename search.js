@@ -6,12 +6,16 @@ const Search=(()=>{
   const panel=el("finder"),source=el("findSource"),list=el("findList");
   const status=el("findStatus"),run=el("runSearch"),apply=el("findApply"),progress=el("findProgress");
   const type=c=>["AM","NFM"].includes(c.mode)?"voice":c.mode;
-  function windows(channels) {
+  function windows(channels,presets=false) {
     const sorted=channels.filter(Boolean).sort((a,b)=>type(a).localeCompare(type(b))||a.hz-b.hz);
     const result=[];
     for(const c of sorted) {
       const row=result.at(-1),kind=type(c);
-      if(!row || type(row[0])!==kind || c.hz-row[0].hz>400000 ||
+      const span=kind==="voice"?440000:400000;
+      // Keep overlapping wide FM passbands in separate preset windows.
+      // Discovery still uses the full search grid.
+      if(!row || type(row[0])!==kind || c.hz-row[0].hz>span ||
+         (presets && kind==="WFM" && c.hz-row.at(-1).hz<200000) ||
          row.length>=({voice:40,WFM:5}[kind]||1)) result.push([c]);
       else row.push(c);
     }

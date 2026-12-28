@@ -1,7 +1,7 @@
 "use strict";
 
 // Blocks from the receiver are 800 mono samples at 25 kHz. Use the selected
-// channel before speaker gain. Hold short gaps, discard the final silence.
+// channels before speaker gain. Hold short gaps, discard the final silence.
 class Conversation {
   constructor(begin) {
     this.begin=begin;
@@ -34,6 +34,52 @@ class Conversation {
     for(const frame of this.pending) this.file?.write(frame);
     this.pending.length=0;
     this.file?.write(pcm);
+  }
+}
+
+// Keep local downloads independent of whichever channel has speaker focus.
+class ConversationBank {
+  constructor(begin) {
+    this.begin=begin;
+    this.calls=new Map();
+  }
+  get capturing() {
+    for(const call of this.calls.values()) if(call.file) return true;
+    return false;
+  }
+  finish(keep) {
+    for(const [hz,call] of this.calls) if(!keep?.has(hz)) {
+      this.calls.delete(hz);
+      call.end();
+    }
+  }
+  feed(channel,sid,pcm) {
+    const hz=channel.hz;
+    if(!pcm && !this.calls.has(hz)) return;
+    if(!this.calls.has(hz)) this.calls.set(hz,new Conversation(start=>this.begin(hz,start)));
+    const call=this.calls.get(hz);
+    call.push(hz+"/"+channel.mode+"/"+(channel.sid||sid||0),pcm);
+    if(!call.file && !call.pending.length) this.calls.delete(hz);
+  }
+  single(channel,sid,pcm) {
+    this.finish(new Set([channel.hz]));
+    this.feed(channel,sid,pcm);
+  }
+  parallel(channels,numbers,frame,slots,gates,skip) {
+    const raw=new Uint8Array(frame,slots,slots);
+    let offset=slots*42;
+    const base=Math.floor((numbers[0]-1)/40)*40;
+    for(const n of numbers) {
+      const i=n-base-1, channel=channels[n-1];
+      if(n===skip) {
+        this.calls.get(channel.hz)?.end();
+        this.calls.delete(channel.hz);
+      } else {
+        this.feed(channel,0,raw[i] && gates[n-1]?new Int16Array(frame,offset,800):null);
+      }
+      // Include audio hidden by local squelch when finding the next block.
+      if(raw[i]) offset+=1600;
+    }
   }
 }
 
@@ -116,8 +162,8 @@ function radioRecorder(host) {
     notice.hidden=!text;
     if(text) noticeTimer=setTimeout(()=>notice.hidden=true,error?12000:4000);
   }
-  let hz,control,state,version=null,waiting=false,previousSave;
-  const call=new Conversation(start=>recordClip(hz,start,notify,message=>{
+  let control,state,version=null,waiting=false,previousSave;
+  const calls=new ConversationBank((hz,start)=>recordClip(hz,start,notify,message=>{
     stop();
     notify(message,true);
   }));
@@ -169,7 +215,7 @@ function radioRecorder(host) {
   }
   function paint() {
     const on=armed || !!state?.active;
-    const capturing=!!(call.file || state?.recording);
+    const capturing=!!(calls.capturing || state?.recording);
     toggle.disabled=!state?.active && !powered;
     toggle.setAttribute("aria-pressed",String(on));
     toggle.classList.toggle("capturing",capturing);
@@ -177,7 +223,7 @@ function radioRecorder(host) {
       " · "+(remote || state?.active?"Remote":"Local");
     toggle.setAttribute("aria-label",on?"Record · "+toggle.title:toggle.title);
   }
-  function finish() {call.end();paint()}
+  function finish() {calls.finish();paint()}
   function stop() {armed=false;finish()}
   toggle.onclick=()=>{
     if(waiting) return;
@@ -219,10 +265,15 @@ function radioRecorder(host) {
     finish,
     push(channel,sid,pcm) {
       if(!armed) return;
-      hz=channel.hz;
-      const before=call.file;
-      call.push(hz+"/"+channel.mode+"/"+(channel.sid||sid||0),pcm);
-      if(before!==call.file) paint();
+      const before=calls.capturing;
+      calls.single(channel,sid,pcm);
+      if(before!==calls.capturing) paint();
+    },
+    parallel(channels,numbers,frame,slots,gates,skip) {
+      if(!armed) return;
+      const before=calls.capturing;
+      calls.parallel(channels,numbers,frame,slots,gates,skip);
+      if(before!==calls.capturing) paint();
     }
   };
 }

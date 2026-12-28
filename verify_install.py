@@ -22,6 +22,13 @@ def exchange(ws, req):
 
 assert page('/ready')=='Easy SDR 4 docker'
 assert '/live.js' in page('/') and 'DEMO MODE' not in page('/')
+assert '/activity.js' in page('/') and 'openActivity' in page('/activity.js')
+if os.getenv('SCANNER_RECEIVER')=='direct':
+    with socket('/activity') as ws:
+        ws.send('list')
+        assert json.loads(ws.recv(timeout=4))['clips']==[]
+else:
+    assert 'data-receiver="127.0.0.1:8787"' in page('/')
 assert 'DEMO MODE' in page('/demo') and 'easy-sdr-demo-v1' in page('/demo.js')
 assert 'Connection test' in page('/check')
 try:
@@ -49,7 +56,13 @@ with socket('/library') as ws:
     assert len(channels)==40 and channels[:19]==group['channels'] and channels[39]['name']=='Last'
     print('Presets 19 and 40, favourite, demo, origin policy and storage passed')
 if os.getenv('SCANNER_RECEIVER')=='direct':
+    with socket('/receivers') as ws:
+        ws.send('status')
+        devices=json.loads(ws.recv(timeout=4))['receivers']
     with socket('/probe') as ws:
         status=ws.recv(timeout=9)
         print('USB check:', status)
-        assert status=='live' or 'No RTL-SDR' in status
+        if not devices:
+            assert 'No free radio receiver' in status or 'No RTL-SDR' in status
+        else:
+            assert status=='live'

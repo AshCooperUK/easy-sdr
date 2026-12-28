@@ -172,7 +172,7 @@ function channelPlans(source,numbers) {
     blocks.get(base).push({...source.channels[n-1],n});
   }
   for(const [base,channels] of blocks) {
-    for(const batch of Search.windows(channels)) {
+    for(const batch of Search.windows(channels,true)) {
       const window=Array(capacity(source)).fill(null);
       for(const {n,hz,mode,sid} of batch) window[n-base-1]=mode==="DAB"?[hz,mode,sid||dabChoices.get(String(hz))||0]:autoFine && supportsFine(mode)?[hz,mode,true]:[hz,mode];
       const plan=JSON.stringify(window);
@@ -201,10 +201,11 @@ function recordingSelection(skip) {
     for(const n of numbers) {
       const c=source.channels[n-1];
       if(c.mode==="RF") continue;
-      // Voice channels in one hardware window are monitored simultaneously.
-      // Broadcast stations get individual turns even within a shared window.
+      // Preserve individual broadcast turns for favourites and group tours.
       const plan=layout[n];
-      const key=["NFM","AM"].includes(c.mode)?blockStart(n)+plan:n;
+      const together=["NFM","AM"].includes(c.mode) ||
+        (c.mode==="WFM" && scanning && !tour && !onlyFavourites);
+      const key=together?blockStart(n)+plan:n;
       if(!rows.has(key)) rows.set(key,{group:source.name,plan,numbers:[]});
       rows.get(key).numbers.push(n);
     }
@@ -988,8 +989,10 @@ function advanceBroadcast(t) {
   locked=false;
   flush();
   if(windows.length===1) {
-    skipChannel=selected;
-    skipUntil=t+4000;
+    if(!parallelChannels()) {
+      skipChannel=selected;
+      skipUntil=t+4000;
+    }
     selected=list[(list.indexOf(selected)+1)%list.length];
   } else {
     const next=windows[(current+1)%windows.length];
@@ -998,6 +1001,16 @@ function advanceBroadcast(t) {
   nextStep=t+260;
   tuneWindow(!connected);
   refresh();
+}
+// Use only the channels decoded by this exact RF window. Preset numbers
+// may be sparse, above 40, or out of frequency order (US CB 23-25).
+function parallelChannels() {
+  if(!scanning || paused || tour || onlyFavourites || manual ||
+     !["AM","NFM","WFM"].includes(bank.channels[selected-1].mode)) return null;
+  const base=blockStart(selected);
+  const numbers=[];
+  for(let n=base+1;n<=base+slots;n++) if(plans[n]===desired) numbers.push(n);
+  return numbers.length>1?numbers:null;
 }
 function scan(t) {
   const list=group();
@@ -1008,8 +1021,15 @@ function scan(t) {
       if(tour) advanceTour(t); else advanceBroadcast(t);
       return;
     }
-    if(gates[selected-1]) waitUntil=t+(recorder.armed?3100:1800);
-    else if(t>=waitUntil) {
+    const parallel=parallelChannels();
+    if(gates[selected-1]) {
+      waitUntil=t+(recorder.armed?3100:1800);
+      if(parallel) return;
+    } else if(parallel?.some(n=>confirmed[n-1] && !(n===skipChannel && t<skipUntil))) {
+      // A second caller needn't wait for the first MP3's silence timer.
+      flush();
+      locked=false;
+    } else if(t>=waitUntil) {
       if(tour) {advanceTour(t);return}
       locked=false;nextStep=0;
     }
@@ -1042,6 +1062,13 @@ function scan(t) {
   }
   if(t>=nextStep) {
     if(tour) {advanceTour(t);return}
+    // One quiet dwell covers every neighbour in this window. Don't spend
+    // another dwell on each or skip windows with interleaved preset numbers.
+    if(!onlyFavourites && ["NFM","AM","WFM"].includes(bank.channels[selected-1].mode)
+       && list.some(n=>plans[n]!==desired)) {
+      advanceBroadcast(t);
+      return;
+    }
     selected=list[(index+1)%list.length];
     nextStep=t+260;
   }
@@ -2024,8 +2051,12 @@ function receive(frame) {
   const audible=recordable || (monitor && mode!=="RF" && !digital);
   const pcm=audible ? selectedPCM(frame) : null;
   // A fully open monitor can play idle hiss. Recording still requires a signal.
-  if(recorder.armed && !recorder.running) recorder.push(bank.channels[selected-1],digital?dabInfo?.playing:0,recordable?pcm:null);
-  if(player && audio.state==="running") player.port.postMessage(!muted && volume.valueAsNumber?pcm:null);
+  if(recorder.armed && !recorder.running) {
+    const parallel=parallelChannels();
+    if(parallel) recorder.parallel(bank.channels,parallel,frame,slots,gates,t<skipUntil?skipChannel:0);
+    else recorder.push(bank.channels[selected-1],digital?dabInfo?.playing:0,recordable?pcm:null);
+  }
+  if(player && audio.state==="running") player.port.postMessage(!muted && volume.valueAsNumber && byId("clipAudio")?.paused!==false?pcm:null);
   if(decoded) dabStarted=true;
   const text=mode==="RF" ? "RF signal only · No audio" :
     digital && dabInfo?.error ? "DAB decoder unavailable" :

@@ -24,6 +24,7 @@
 !national.py
 !search.js
 !receiver.py
+!gain_memory.py
 !rds.py
 !preset_store.py
 !presets.html
@@ -44,3 +45,6 @@
 !datv.py
 !build_datv.py
 !leansdr-84c59e1.tar.gz
+!activity.py
+!activity.html
+!activity.js

@@ -6,6 +6,9 @@ ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'dist'
 GUIDE=ROOT/'output/pdf/Easy SDR Quick Start.pdf'
 BASE=[
+    'activity.py','activity.html','activity.js','test_activity.py',
+    'gain_memory.py','test_gain_memory.py','test_parallel_pmr.py','test_parallel_banks.py',
+    'test_parallel_windows.js','test_parallel_pmr.js',
     'iptv.py','rtsp.py','test_iptv.py','tuners.py','receiver-busy.mp4',
     'web_account.py','login.html','account.js','test_web_account.py',
     'channel_icons.py','channel-icons.zip','DejaVuSans-Bold.ttf','DejaVu-LICENSE.txt',
@@ -21,7 +24,7 @@ BASE=[
     'Dockerfile','.dockerignore','compose.yaml','compose.usb.yaml','requirements.txt',
     'scanner.py','receiver.py','preset_store.py','presets.html','presets.js','live.js',
     'check.html','check.js','player.js','Easy SDR Scanner.html','README.md',
-    'Start Scanner.command','verify_install.py','test_player.js','test_receiver.py','test_preset_store.py'
+    'Start Scanner.command','start-mac.sh','verify_install.py','test_player.js','test_receiver.py','test_preset_store.py'
 ]
 BASE += ['Emby tags/groups.txt']+[f'Emby tags/{i:02}.png' for i in range(1,18)]
 WINDOWS=['dab-worker.exe','datv-worker.exe','Start Scanner.cmd','Start Receiver.cmd','Stop Scanner.cmd','Connection Test.cmd',
@@ -30,12 +33,16 @@ WINDOWS=['dab-worker.exe','datv-worker.exe','Start Scanner.cmd','Start Receiver.
 
 def build(name,windows=False):
     file=OUT/('Easy-SDR-'+name+'.zip')
+    mac=name=='macOS'
     with ZipFile(file,'w',compression=ZIP_DEFLATED,compresslevel=6) as package:
         package.write(GUIDE,GUIDE.name)
         for filename in BASE+(WINDOWS if windows else []):
+            if mac and filename in ('Start Scanner.command','Dockerfile','.dockerignore','compose.yaml','compose.usb.yaml','verify_install.py'):
+                continue
             path=ROOT/filename
-            if filename.endswith('.command'):
-                info=ZipInfo.from_file(path,filename)
+            if filename.endswith(('.command','.sh')):
+                target='Start Mac.command' if mac and filename=='start-mac.sh' else filename
+                info=ZipInfo.from_file(path,target)
                 info.create_system=3
                 info.external_attr=0o100755 << 16
                 package.writestr(info,path.read_bytes().replace(b'\r\n',b'\n'),compress_type=ZIP_DEFLATED)
@@ -63,4 +70,5 @@ def build(name,windows=False):
 if __name__=='__main__':
     OUT.mkdir(exist_ok=True)
     build('Docker')
+    build('macOS')
     build('Windows-x64',windows=True)

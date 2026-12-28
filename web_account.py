@@ -113,6 +113,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_GET(self):
+        if self.path.startswith('/account/recordings') and getattr(self.server,'activity',None):
+            return self.server.activity.get(self)
+        self.reply(404)
+
+    do_HEAD = do_GET
+
     def do_POST(self):
         account = self.server.account
         origin = self.headers.get('Origin','')
@@ -133,6 +140,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400,'Invalid request.')
         sid = account.cookie(self.headers)
         try:
+            if self.path=='/account/recordings/delete' and getattr(self.server,'activity',None):
+                if not account.valid(sid):
+                    return self.reply(401,'Sign in again.')
+                return self.server.activity.delete(self,data.get('id'))
             if self.path=='/account/login':
                 status,result = account.login(secret)
                 if status==200:
@@ -149,10 +160,13 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404)
 
 
-def start(account,address,active,lock,stopping):
+def start(account,address,active,lock,stopping,data=None):
     # Only nginx can reach this port. Never publish 8081 on the host.
     server = ThreadingHTTPServer((address,8081),Handler)
     server.account = account
+    if data is not None:
+        from activity import Activity
+        server.activity = Activity(data)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     def expire():
         while not stopping.wait(1):

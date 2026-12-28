@@ -374,7 +374,13 @@ class Hub:
                     return radio
 
     def device(self,index):
-        return self.radio.device(index) if index else self.radio
+        radio = self.radio.device(index) if index else self.radio
+        # Reuse the assignment identity (unique USB serial, otherwise index).
+        # Never enumerate USB devices in the radio capture callback.
+        if index<len(self.assignments.devices):
+            device = self.assignments.devices[index]
+            radio.gain_identity = device['name']+'/'+device['id']
+        return radio
 
     def panel(self,socket):
         """Reserve an independent radio before the browser's first tune arrives."""

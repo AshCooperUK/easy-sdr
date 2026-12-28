@@ -2,6 +2,7 @@
 import contextlib
 import datetime as dt
 import json
+import os
 from pathlib import Path
 import subprocess
 import threading
@@ -38,17 +39,29 @@ def create_file(directory, name):
     for number in range(1, 10001):
         path = directory / (name if number == 1 else f'{name[:-4]} ({number}).mp3')
         try:
-            return path.open('xb')
+            file = path.open('xb')
+            if os.name=='posix':
+                # FFmpeg inherits the open file description and keeps the lock
+                # until its final MP3 frame is written, even after we close it.
+                import fcntl
+                try:
+                    fcntl.flock(file,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except Exception:
+                    file.close()
+                    raise
+            return file
         except FileExistsError:
             continue
     raise OSError('No free recording name')
 
 
-def encoder(output):
+def encoder(output, title=''):
     command = [freeview.ffmpeg(), '-nostdin', '-loglevel', 'error',
                '-f', 's16le', '-ar', '25000', '-ac', '1', '-i', 'pipe:0',
                '-ar', '24000', '-c:a', 'libmp3lame', '-b:a', '80k',
                '-f', 'mp3', 'pipe:1']
+    if title:
+        command[-3:-3] = ['-metadata', 'title='+title]
     return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output or subprocess.PIPE,
                             stderr=subprocess.DEVNULL,
                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

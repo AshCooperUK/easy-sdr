@@ -26,6 +26,7 @@ if sys.platform=='win32':
 from websockets.sync.server import serve
 from websockets.exceptions import ConnectionClosed
 from receiver import capture, DEFAULT_PLAN
+from gain_memory import GainHistory
 from national import open_store
 
 CONTAINER = os.getenv('SCANNER_CONTAINER') == '1'
@@ -125,6 +126,10 @@ def request(conn, req):
             response.headers['Content-Security-Policy'] = ("default-src 'none'; script-src 'self'; "
                 "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             return response
+    if not DASHBOARDS and not EXTERNAL and req.path=='/activity':
+        if req.headers.get('Origin') not in ORIGINS:
+            return conn.respond(403,'Local app only')
+        return None
     if (not EXTERNAL and req.path in ('/home-tv','/remote-record','/receivers')) or (not BRIDGE and req.path=='/record'):
         if req.headers.get('Origin') not in ORIGINS:
             return conn.respond(403,'Local app only')
@@ -137,10 +142,12 @@ def request(conn, req):
         return conn.respond(404, 'Receiver helper only')
     elif req.path == '/':
         body, mime = page(), 'text/html'
-        if DASHBOARDS:
-            body = body.replace('</body>','<script src="/account.js"></script></body>')
-    elif DASHBOARDS and req.path=='/account.js':
-        body, mime = (ROOT/'account.js').read_text(encoding='utf8'),'text/javascript'
+        activity = (ROOT/'activity.html').read_text(encoding='utf8')
+        scripts = ('<script src="/account.js"></script><script src="/activity.js"></script>'
+                   if DASHBOARDS else f'<script src="/activity.js" data-receiver="{STREAM}"></script>')
+        body = body.replace('</body>',activity+scripts+'</body>')
+    elif req.path=='/activity.js' or (DASHBOARDS and req.path=='/account.js'):
+        body, mime = (ROOT/req.path[1:]).read_text(encoding='utf8'),'text/javascript'
     elif req.path == '/radio-now':
         titles = radio_guide.now_playing(DATA,iptv.Catalogue(DATA).items.values())
         body, mime = json.dumps(titles), 'application/json'
@@ -166,7 +173,7 @@ def request(conn, req):
     response.headers['Cache-Control'] = 'no-store'
     endpoints = dashboard.replace('http','ws',1) if dashboard else f'ws://{HOST} ws://{STREAM}'
     response.headers['Content-Security-Policy'] = (
-        "default-src 'none'; media-src blob:; script-src 'self'; style-src 'unsafe-inline'; "
+        "default-src 'none'; media-src 'self' blob:; script-src 'self'; style-src 'unsafe-inline'; "
         f"connect-src 'self' {endpoints}; frame-ancestors 'none'; base-uri 'none'")
     return response
 
@@ -191,7 +198,10 @@ def parse_plan(message):
     modes = {v[1] for v in result if v}
     if (modes & {'DAB','RF'} and len(freqs)!=1) or ('WFM' in modes and (len(modes)>1 or len(freqs)>5)):
         raise ValueError('Separate wideband and narrowband channels')
-    if not freqs or max(freqs)-min(freqs)>400_000 or len(set(freqs))!=len(freqs):
+    # Narrowband: 440 kHz for the full US/CEPT CB plan. At 1 MS/s,
+    # 440 + 31.25 kHz LO offset still leaves 28.75 kHz before Nyquist.
+    span = 440_000 if modes <= {'AM','NFM'} else 400_000
+    if not freqs or max(freqs)-min(freqs)>span or len(set(freqs))!=len(freqs):
         raise ValueError('Invalid receiver window')
     return tuple(result)
 
@@ -212,11 +222,13 @@ class Radio:
     def __init__(self, source=None, data=DATA, index=0):
         self.data = data
         self.index = index
+        self.gain_identity = f'index:{index}'
         self.others = {}
         self.wide_tabs = set()
         self.source = source or partial(capture, wide_requested=lambda:bool(self.wide_tabs),
                                         gain_request=self.current_gain, report_gain=self.report_gain,
-                                        device_index=index)
+                                        device_index=index,
+                                        gain_history=lambda:GainHistory(self.data,self.gain_identity))
         self.gain_requests = {}
         self.gain_status = None
         self.tabs = {}
@@ -522,7 +534,10 @@ def main():
     active,lock,stopping = set(),threading.Lock(),threading.Event()
     if DASHBOARDS:
         ACCOUNT = web_account.Account(Path('/data'),ORIGINS)
-        accounts = web_account.start(ACCOUNT,ADDRESS,active,lock,stopping)
+        accounts = web_account.start(ACCOUNT,ADDRESS,active,lock,stopping,DATA)
+    elif not EXTERNAL:
+        from activity import Activity
+        recordings = Activity(DATA)
     def handle(socket):
         with lock:
             if stopping.is_set():
@@ -531,6 +546,8 @@ def main():
         try:
             if socket.request.path=='/library':
                 store.handle(socket)
+            elif socket.request.path=='/activity' and not DASHBOARDS and not EXTERNAL:
+                recordings.session(socket)
             elif socket.request.path=='/record':
                 recording.session(socket, DATA)
             elif socket.request.path=='/remote-record':
