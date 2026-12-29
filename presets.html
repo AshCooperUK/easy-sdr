@@ -233,7 +233,11 @@
 #advanced #gainLive {margin-top:-6px;text-align:right}
 #receiverSettings {padding-top:10px;border-top:1px solid color-mix(in srgb,var(--edge) 60%,transparent)}
 #receiverCount {text-align:right}
-#receiverList label {padding-top:8px}
+#receiverList label {padding:12px 0;border-top:1px solid var(--edge)}
+#receiverList select {min-width:0;width:100%;font-size:14px}
+#receiverList small:last-child {font-variant-numeric:tabular-nums;color:var(--action);line-height:1.4}
+#receiverList small {line-height:1.3}
+#advanced #receiverHint {font-weight:450}
 #receiverList span {min-width:0;overflow-wrap:anywhere;font-weight:500;font-size:14px}
 #receiverList small {display:block;font-size:12px;color:var(--sub);font-weight:400;margin-top:4px}
 #advanced #receiverOrder {margin-top:8px}
@@ -485,8 +489,8 @@
       <p id="gainLive" role="status"></p>
       <div id="receiverSettings">
         <div class="settingLine">
-          <div class="settingKey">SDR assignments
-            <button class="info" aria-label="About SDR assignments" data-help="Choose which receivers can play TV or radio. Save applies to all devices. New streams use dedicated SDRs first. Existing streams and recordings can finish."></button>
+          <div class="settingKey">Receiver dashboard
+            <button class="info" aria-label="About SDR assignments" data-help="Use Easy SDR only for web listening and TV. Remote recording only reserves a separate recorder. TV and radio share receivers by default. Home TV covers M3U and Xtream. Changes apply to new streams. USB devices must be visible to the receiver host."></button>
           </div>
           <span id="receiverCount"></span>
         </div>
@@ -495,6 +499,25 @@
         <p id="receiverOrder" hidden>Identical SDRs use USB order. Check assignments after reconnecting.</p>
       </div>
       <p id="receiverError" role="alert"></p>
+    </section>
+    <section>
+      <h3>Display &amp; playback</h3>
+      <button id="openDriveSettings" class="settingsLink">Driving display</button>
+      <div id="pSettings" class="settingLine" hidden>
+        <div class="settingKey"><label for="pSource">Plane mode source</label>
+          <button class="info" aria-label="About Plane mode" data-help="Local listens at 1090 MHz. Online uses no SDR. Both combines the two feeds. Online and Both use adsb.lol for a rounded area and OpenSky worldwide. Flight details use HexDB, ADSBdb and Kiwi on selection. Photos use the selected aircraft ID and load directly from Airport-Data.com. Boat mode uses the selected MMSI to load a photo from Open Vessel Photos. Offline only disables these lookups. The choice is saved in this browser."></button>
+        </div>
+        <select id="pSource"><option value="local">Local SDR</option><option value="online">Online</option><option value="both">Both sources</option></select>
+      </div>
+      <div id="pLocation" hidden>
+        <label class="settingLine">Flight details &amp; vessel photos<select id="pLookup"><option value="on">Look up on selection</option><option value="off">Offline only</option></select></label>
+        <div class="settingLine"><div class="settingKey"><label for="pPost">Receiver postcode</label><button class="info" type="button" aria-label="About receiver position" data-help="Set sends a UK postcode to Postcodes.io. Only its approximate position is saved on this server and shared with signed-in viewers."></button></div>
+        <div style="display:flex;gap:6px"><input style="min-width:0;width:100%" type="text" id="pPost" placeholder="UK postcode" maxlength="9" autocomplete="off"><button type="button" id="pSet">Set</button><button type="button" id="pClear" hidden>Clear</button></div></div>
+        <small id="pNote" role="status"></small>
+      </div>
+      <label class="settingLine" for="bgPlay">Background audio<select id="bgPlay"><option value="on">When supported</option><option value="off">Standard audio</option></select></label>
+      <button id="installRadio" class="settingsLink">Add to home screen</button>
+      <p id="installHelp" role="status"></p>
     </section>
     <section>
       <h3>Channels &amp; streaming</h3>

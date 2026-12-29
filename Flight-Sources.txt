@@ -1,0 +1,14 @@
+Aircraft types derived from https://github.com/wiedehopf/tar1090-db (Mictronics). Airport positions from OurAirports. Route data via HexDB and ADSBdb, airline images via Kiwi.com. Personal use only.
+
+Nearby airband directory from OurAirports (https://ourairports.com/data/), public domain. Community data may change. Not for navigation.
+Operator telephony names: FAA JO 7340.2, chapter 3, section 3 (https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html). Country label points from Natural Earth Admin 0 Countries, 1:50m.
+
+Optional aircraft details for personal use. No navigation use.
+Aircraft register extract from OpenSky Network aircraftDatabase.csv, Nov 2024 snapshot. https://opensky-network.org/data/aircraft
+National registration marks derived from ICAO nationality marks, June 2026. https://www.icao.int/sites/default/files/airnavigation/NationalityMarks/Nationality_Marks_en.pdf
+Approximate airspace outlines from Open Aviation's Flight Information Regions, via https://github.com/Transport-Environment/atm_and_contrail_avoidance/blob/main/data/worldfirs.json
+Readsb telemetry https://github.com/wiedehopf/readsb/blob/dev/README-json.md
+
+Selected aircraft thumbnails and photographer credits from Airport-Data.com (https://airport-data.com/api/doc/). Images remain hosted by Airport-Data.com.
+
+Vessel photos from Open Vessel Photos (https://openvesselphotos.org/docs). Credits and licences appear on the selected photo. The header crops and shades the image for legibility.

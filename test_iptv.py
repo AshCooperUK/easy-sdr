@@ -335,7 +335,7 @@ class Streaming(unittest.TestCase):
         cancelled = threading.Event()
         with patch.object(hub,'choose',wraps=hub.choose) as choose, patch('iptv.source') as capture:
             tried = threading.Event()
-            def attempt(key,total):
+            def attempt(key,total,service):
                 tried.set()
                 return None
             choose.side_effect = attempt

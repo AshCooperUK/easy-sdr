@@ -1,0 +1,57 @@
+<style>
+#openDrive {flex:none;width:36px;min-height:34px;margin-left:auto;display:grid;place-items:center;color:var(--action);box-shadow:none;border-radius:9px}
+#openDrive svg,#drivePanel svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#openDrive+#openTV{margin-left:0}
+#advanced #bgPlay{font-size:14px}
+@container (max-width:380px){.radio header:has(#openDrive){font-size:0;gap:5px}.radio header:has(#openDrive)::before{display:none}#openDrive{margin-left:0}#openTV+#openActivity{margin-right:auto}}
+@container (max-width:290px){.radio #openDrive{display:none}}
+#drivePanel{width:min(1100px,98vw);max-width:100vw;max-height:100dvh;margin:auto;padding:clamp(10px,2vw,25px);color:var(--ink);container-type:inline-size;overflow:auto;overscroll-behavior:contain}
+#drivePanel::backdrop{background:#081318f5}
+#drivePanel[open]{display:grid;gap:clamp(10px,2.3dvh,22px)}
+#drivePanel button{font-size:clamp(18px,3.2cqw,29px);min-height:clamp(58px,12dvh,100px);border-radius:15px;line-height:1.1}
+#drivePanel .dTop{display:flex;align-items:center;gap:12px;font-size:clamp(17px,3cqw,25px);font-weight:700}
+#drivePanel .dTop span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#driveGroupPicker{min-height:46px;min-width:0;padding:0 6px;border-radius:9px;max-width:calc(100% - 128px)}
+#driveStationPicker{justify-self:center;max-width:100%;min-height:44px;gap:clamp(11px,1.6cqw,16px);border-radius:9px}
+#driveStationPicker::after{border-color:var(--action);width:clamp(10px,1.6cqw,17px);height:clamp(10px,1.6cqw,17px);border-width:0 3px 3px 0}
+#driveStationPicker:hover{background:#ffffff0a}
+#driveGroupPicker::after{border-color:var(--action);width:10px;height:10px;border-width:0 3px 3px 0}
+#driveGroupPicker:hover{background:var(--key)}
+#driveStationPicker select,#driveStationPicker option,#driveGroups,#driveGroups option{background:var(--key);color:var(--ink);font-size:18px}
+#drivePanel :is(#record,#driveClose){display:grid;place-items:center;min-height:46px;width:52px;flex:none}
+#drivePanel #record{margin-left:auto;position:relative;font-size:0;padding:0;border-radius:15px;gap:0}
+#drivePanel #record:not([aria-pressed=true]){background:var(--key);border-color:var(--edge);color:var(--ink)}
+#drivePanel #record[aria-pressed=true]{background:#bd263b;border-color:#e94a60;color:white}
+#drivePanel #record::before{position:absolute;width:10px;height:10px;margin:0}
+#drivePanel #record::after{content:"";position:absolute;width:18px;height:18px;border:2px solid currentColor;border-radius:50%}
+#drivePanel .dScreen{background:linear-gradient(165deg,#143638,#081e25);border-radius:18px;box-shadow:inset 0 2px 7px #0004;display:grid;grid-template-columns:14% minmax(0,1fr) 14%;align-items:stretch;color:var(--glow)}
+#drivePanel .dScreen button{display:grid;place-items:center;background:none;border:0;color:var(--lit);box-shadow:none}
+#drivePanel .dScreen button:active{background:#ffffff12}
+#drivePanel .dScreen svg{width:clamp(32px,7cqw,70px);height:auto}
+#drivePanel .dLCD{display:grid;text-align:center;gap:clamp(8px,2dvh,18px);padding:clamp(17px,5dvh,55px) 0;align-content:center}
+#driveMode{color:var(--lit);letter-spacing:.13em;font-size:clamp(14px,2.4cqw,22px);font-weight:750}
+#driveStation{font-size:clamp(34px,8cqw,86px);font-weight:750;letter-spacing:-.045em;line-height:1.04;overflow-wrap:anywhere}
+@container (max-width:365px){#driveStation{font-size:clamp(24px,9.65cqw,34px)}}
+#driveStation.long{font-size:clamp(25px,5cqw,53px)}
+#driveFreq{font:600 clamp(17px,3.6cqw,36px) ui-monospace,Consolas,monospace}
+#drivePanel .dActions,#driveQuick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(7px,1.4cqw,15px)}
+#driveQuick{grid-template-columns:repeat(4,minmax(0,1fr))}
+#driveQuick button{font-size:clamp(16px,2.35cqw,22px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:7px}
+#driveQuick small{display:block;font-size:14px;margin-bottom:5px;font-weight:650}
+#drivePanel button:disabled{opacity:.48}
+#drivePanel .dVolume{display:grid;grid-template-columns:auto 1fr 3.3em;align-items:center;gap:14px;font-size:clamp(18px,2.5cqw,24px);font-weight:600}
+#driveLevel{accent-color:var(--action);min-width:0;width:100%;height:44px}
+@media(max-height:500px){#drivePanel[open]{gap:8px;padding:8px 14px}#drivePanel .dLCD{padding:8px 0;gap:4px}#driveStation{font-size:clamp(32px,10dvh,48px)}#driveStation.long{font-size:26px}#driveFreq{font-size:20px}#drivePanel button{min-height:48px}#drivePanel :is(#record,#driveClose){min-height:42px}#drivePanel .dTop{font-size:18px}#driveQuick button{font-size:16px;padding:4px}#driveQuick small{margin-bottom:1px}#driveLevel{height:32px}}
+</style>
+<dialog id="drivePanel" aria-label="Driving display">
+<div class="dTop"><div class="channelPicker" id="driveGroupPicker"><span id="driveGroup"></span><select id="driveGroups" aria-label="Choose radio group"></select></div><button id="driveClose" aria-label="Close driving display"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14 M19 5 5 19"/></svg></button></div>
+<div class="dScreen">
+<button id="drivePrev" aria-label="Previous channel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+<div class="dLCD"><span id="driveMode"></span><div id="driveStationPicker" class="channelPicker"><strong id="driveStation"></strong></div><span id="driveFreq"></span></div>
+<button id="driveNext" aria-label="Next channel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+</div>
+<div class="dActions"><button id="driveScan" class="main">Scan all</button><button id="driveHold">Hold</button><button id="driveMute">Mute</button></div>
+<div id="driveQuick" aria-label="Quick favourites"></div>
+<label class="dVolume">Volume <input id="driveLevel" type="range" min="0" max="100"><output id="drivePercent" for="driveLevel"></output></label>
+</dialog>
+<audio id="backgroundRadio" playsinline hidden></audio>

@@ -13,6 +13,17 @@ Extract one release package to a writable folder. Choose the named download unde
 
 Open [Easy SDR](http://127.0.0.1:8080/) on that computer. [Connection test](http://127.0.0.1:8080/check) includes a demo if no dongle is connected. Fresh installs include 18 radio groups and 500 presets. Updates keep your saved library and quick favourites. The ATC group and some FM and DAB stations are regional examples from East Anglia. Use **Find local** to add stations in your area. To copy your own, use Export JSON and Import file.
 
+## What's new in 1.4
+
+Use the icons across the radio header to switch modes. On a phone the two map icons stay hidden. The TV icon opens Freeview and the pulse opens your recording library.
+
+* **Driving display** has large controls, group and channel selectors, favourites and recording. Set it up while parked. Background playback and lock-screen controls depend on your browser and device. Install from your browser on localhost or HTTPS where supported.
+* **Plane mode** shows aircraft on a map. Use Local SDR for 1090 MHz ADS-B, Online for network positions or Both for a combined view. Select an aircraft for its available details, photo and spoken callsign. Pick a frequency and press **Listen to ATC** to start airband audio. Callsign highlighting is experimental and processes audio locally.
+* **Boat mode** shows vessels from both AIS channels, Open Waters or both sources. Select a vessel for its available details, photo and trail. The marine radio panel starts on channel 16. With a single receiver, listening can switch the map online. Stop listening to return to local tracking. The maps and community frequency lists are for reference only.
+* **Receiver dashboard** shows what each dongle is doing. Reserve receivers by service under Advanced settings. Newly connected devices appear when the operating system and USB permissions allow them. Docker installations that map individual USB addresses may need to run their launcher again.
+
+Online modes send the map area to the selected data provider. Aircraft and vessel details can send the selected identifiers to external services. Choose **Offline only** under **Flight details & vessel photos** to turn those lookups off. Optional receiver postcode lookup uses Postcodes.io. For credits and sources see [Flight-Sources.txt](Flight-Sources.txt). Availability and freshness depend on the source and reception.
+
 ## Signing in on a managed Docker server
 
 If your dashboard opens **Sign in to Easy SDR**, use your password or the server's admin token. For first sign-in or password recovery, run this on the Docker host.

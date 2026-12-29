@@ -409,6 +409,8 @@ def refresh_guide(data, interrupted, seconds=40, device_index=0):
                 return False
             guide = Guide(channels,path)
             try:
+                if hasattr(interrupted,'report'):
+                    interrupted.report(hz)
                 if not tune(device,hz,i==0,1000):
                     continue
                 deadline = time.monotonic()+seconds
@@ -835,6 +837,8 @@ def session(socket, path, hub=None):
                     send(serial=serial,amateur=amateur)
                 else:
                     def update(n,hz,count):
+                        if hub and tuner is not None:
+                            hub.device(tuner).scan_hz = hz
                         send(serial=serial,step=n,total=len(datv.CENTRES),hz=hz,found=count)
                     with ownership() as tuner:
                         found = datv.scan(stop,update,tuner or 0)
@@ -843,6 +847,8 @@ def session(socket, path, hub=None):
                         send(serial=serial,amateur=amateur,found=len(found))
             elif action=='scan':
                 def progress(n,count):
+                    if hub and tuner is not None:
+                        hub.device(tuner).scan_hz = FREQUENCIES[n-1]
                     send(serial=serial,step=n,total=len(FREQUENCIES),found=count)
                 with ownership() as tuner:
                     result = scan(stop,progress,tuner or 0)

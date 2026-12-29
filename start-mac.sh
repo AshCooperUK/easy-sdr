@@ -12,6 +12,11 @@ case "$(uname -m)" in
   *) fail "This Mac processor hasn't been packaged." ;;
 esac
 tool=".mac-helper/uv-0.14.0-$cpu"
+native="$PWD/mac-radio/$cpu"
+if [ -x "$native/AIS-catcher" ]; then
+  export PATH="$native:$PATH"
+  export DYLD_LIBRARY_PATH="$native${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
+fi
 mkdir -p .mac-helper
 if [ ! -x "$tool" ]; then
   release="uv-$cpu-apple-darwin"

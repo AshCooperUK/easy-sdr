@@ -4,3 +4,9 @@
 *.py text eol=lf
 *.yaml text eol=lf
 Dockerfile text eol=lf
+speech/** -text
+*.gz -text
+*.xz -text
+*.zip -text
+*.whl -text
+*.png -text

@@ -112,6 +112,18 @@ def request(conn, req):
             response.headers['Cache-Control'] = 'no-store'
             return response
         return conn.respond(403, 'Local access only')
+    assets = {'/app.webmanifest':'application/manifest+json','/worker.js':'text/javascript',
+              '/icon-192.png':'image/png','/icon-512.png':'image/png','/icon-mask.png':'image/png'}
+    if not BRIDGE and req.path in assets:
+        response = conn.respond(200,'')
+        response.body = (ROOT/req.path[1:]).read_bytes()
+        for key in ('Content-Type','Content-Length'):
+            del response.headers[key]
+        response.headers['Content-Type'] = assets[req.path]
+        response.headers['Content-Length'] = str(len(response.body))
+        response.headers['Cache-Control'] = 'no-cache'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
     if DASHBOARDS:
         origin = dashboard or URL
         if req.headers.get('Origin',origin)!=origin:
@@ -123,14 +135,14 @@ def request(conn, req):
             del response.headers['Content-Type']
             response.headers['Content-Type'] = 'text/html; charset=utf-8'
             response.headers['Cache-Control'] = 'no-store'
-            response.headers['Content-Security-Policy'] = ("default-src 'none'; script-src 'self'; "
+            response.headers['Content-Security-Policy'] = ("default-src 'none'; img-src 'self'; manifest-src 'self'; worker-src 'self'; script-src 'self'; "
                 "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             return response
     if not DASHBOARDS and not EXTERNAL and req.path=='/activity':
         if req.headers.get('Origin') not in ORIGINS:
             return conn.respond(403,'Local app only')
         return None
-    if (not EXTERNAL and req.path in ('/home-tv','/remote-record','/receivers')) or (not BRIDGE and req.path=='/record'):
+    if (not EXTERNAL and req.path in ('/home-tv','/remote-record','/receivers','/boats','/boats-online','/vessel-photo','/planes','/planes-online','/flight-info','/station','/airvoice')) or (not BRIDGE and req.path=='/record'):
         if req.headers.get('Origin') not in ORIGINS:
             return conn.respond(403,'Local app only')
         return None
@@ -145,8 +157,24 @@ def request(conn, req):
         activity = (ROOT/'activity.html').read_text(encoding='utf8')
         scripts = ('<script src="/account.js"></script><script src="/activity.js"></script>'
                    if DASHBOARDS else f'<script src="/activity.js" data-receiver="{STREAM}"></script>')
-        body = body.replace('</body>',activity+scripts+'</body>')
-    elif req.path=='/activity.js' or (DASHBOARDS and req.path=='/account.js'):
+        drive = (ROOT/'drive.html').read_text(encoding='utf8')
+        marine = (ROOT/'boat.html').read_text(encoding='utf8')
+        aircraft = (ROOT/'plane.html').read_text(encoding='utf8')
+        body = body.replace('</body>',activity+scripts+drive+'<script src="/drive.js"></script>'
+                            +aircraft+'<script src="/plane.js"></script>'+marine+'<script src="/boat.js"></script></body>')
+    elif req.path=='/plane.json':
+        response=conn.respond(200,'')
+        response.body=(ROOT/'plane.json.gz').read_bytes()
+        del response.headers['Content-Type']
+        del response.headers['Content-Length']
+        response.headers['Content-Type']='application/json'
+        response.headers['Content-Encoding']='gzip'
+        response.headers['Content-Length']=str(len(response.body))
+        response.headers['Cache-Control']='private, max-age=86400'
+        return response
+    elif req.path=='/leaflet.css':
+        body,mime=(ROOT/'leaflet.css').read_text(encoding='utf8'),'text/css'
+    elif req.path in ('/activity.js','/drive.js','/plane.js','/boat.js','/leaflet.js') or (DASHBOARDS and req.path=='/account.js'):
         body, mime = (ROOT/req.path[1:]).read_text(encoding='utf8'),'text/javascript'
     elif req.path == '/radio-now':
         titles = radio_guide.now_playing(DATA,iptv.Catalogue(DATA).items.values())
@@ -173,7 +201,7 @@ def request(conn, req):
     response.headers['Cache-Control'] = 'no-store'
     endpoints = dashboard.replace('http','ws',1) if dashboard else f'ws://{HOST} ws://{STREAM}'
     response.headers['Content-Security-Policy'] = (
-        "default-src 'none'; media-src 'self' blob:; script-src 'self'; style-src 'unsafe-inline'; "
+        "default-src 'none'; img-src 'self' data: https://airport-data.com/images/aircraft/thumbnails/ https://openvesselphotos.org/v1/mmsi/; manifest-src 'self'; worker-src 'self'; media-src 'self' blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; "
         f"connect-src 'self' {endpoints}; frame-ancestors 'none'; base-uri 'none'")
     return response
 
@@ -317,8 +345,12 @@ class Radio:
                 return False
             self.capturing = True
         try:
+            self.guide_active = True
+            interrupted.report = lambda hz:setattr(self,'scan_hz',hz)
             return freeview.refresh_guide(data,interrupted,device_index=self.index)
         finally:
+            self.guide_active = False
+            self.scan_hz = None
             with self.lock:
                 self.capturing = False
                 self.lock.notify_all()
@@ -395,6 +427,8 @@ class Radio:
                 wide = control=='waterfall:wide'
             elif control in ('monitor', 'squelch'):
                 monitor = control == 'monitor'
+            elif isinstance(control,str) and control.startswith('display:') and control[8:].isascii() and control[8:].isdigit() and len(control)<=18:
+                tab.selected_hz=int(control[8:])
             elif isinstance(control,str) and control.startswith('gain:'):
                 try:
                     gain = parse_gain(control[5:])
@@ -531,6 +565,11 @@ def main():
     store = None if BRIDGE else open_store(DATA/'presets.json')
     radio = None if EXTERNAL else Radio()
     sharing = iptv.Sharing(radio,DATA) if radio else None
+    from plane import Tracker, Online
+    online = Online()
+    aircraft = Tracker(sharing)
+    import boat
+    boats, marine = boat.Tracker(sharing), boat.Online()
     active,lock,stopping = set(),threading.Lock(),threading.Event()
     if DASHBOARDS:
         ACCOUNT = web_account.Account(Path('/data'),ORIGINS)
@@ -552,6 +591,20 @@ def main():
                 recording.session(socket, DATA)
             elif socket.request.path=='/remote-record':
                 radio.remote.handle(socket,sharing.configure_record)
+            elif socket.request.path in ('/flight-info','/station','/vessel-photo'):
+                import flights
+                flights.session(socket,DATA)
+            elif socket.request.path=='/airvoice':
+                import airvoice
+                airvoice.session(socket)
+            elif socket.request.path=='/boats':
+                boats.session(socket)
+            elif socket.request.path=='/boats-online':
+                marine.session(socket)
+            elif socket.request.path=='/planes-online':
+                online.session(socket)
+            elif socket.request.path=='/planes':
+                aircraft.session(socket)
             elif socket.request.path=='/receivers':
                 for action in socket:
                     try:

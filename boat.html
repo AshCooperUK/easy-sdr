@@ -1,0 +1,92 @@
+<style>
+#openBoat{display:none;flex:none;width:36px;min-height:34px;padding:0;place-items:center;color:var(--action);margin-left:auto;box-shadow:none;border-radius:9px}
+#openBoat svg{width:23px;height:23px}
+@media(min-width:768px) and (min-height:550px){
+ #openBoat:not([hidden]){display:grid}
+ #openBoat:not([hidden])+#openPlane{margin-left:0}
+}
+#boats .pLogo svg,#openBoat svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+#boats .pRow,#boats .pCols{grid-template-columns:minmax(0,1fr) 54px 62px}
+#boats .pRow b,#boats .pRow small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#boats .pRow span:first-child{min-width:0}
+#boats #bName{line-height:1.1;overflow-wrap:anywhere}
+#boats #bKind{margin:6px 0;line-height:1.55}
+#boats #bOrigin{font-size:12px;color:var(--mint);margin:7px 0 0}
+#boats .bData{border-block:1px solid var(--line);padding:9px 0;margin:12px 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;font-size:13px}
+#boats .bData dt{color:var(--quiet)}
+#boats .bData dd{font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere;margin:0}
+#boats #bFollow[aria-pressed=true]{background:var(--mint);color:#0a1822}
+#boats #bStatus{min-width:0}
+#boats #bState{overflow-wrap:anywhere}
+#boats .bShip{color:var(--lilac);display:grid;place-items:center;cursor:pointer}
+#boats .bShip.local{color:var(--mint)}
+#boats .bShip.chosen{color:var(--amber);border-radius:50%;outline:1.5px solid currentColor;background:#ffc47719;box-shadow:0 0 0 5px #ffc47718}
+#boats .bShip svg{width:26px;height:26px;stroke:#071521;stroke-width:1.5;fill:currentColor;filter:drop-shadow(0 1px 3px #071521)}
+#boats .bShip.stationary svg{visibility:hidden}
+#boats .bShip.stationary:before{content:"";position:absolute;width:10px;height:10px;border-radius:50%;background:currentColor;border:2px solid #0a1822;box-shadow:0 0 0 2px #ffffff15}
+#boats .bShip span{font:650 11px/15px system-ui;position:absolute;white-space:nowrap;top:31px;max-width:150px;overflow:hidden;text-overflow:ellipsis;left:50%;transform:translateX(-50%);background:#061923db;border-radius:4px;padding:1px 5px;pointer-events:none}
+#boats .bShip.late:not(.chosen){opacity:.65}
+#boats .bShip.chosen span{outline:1px solid currentColor}
+#boats .pCredit{pointer-events:auto}
+#boats .pCredit a{color:#b6cfdd}
+#boats #bCredit{font-size:11px;color:var(--quiet);line-height:1.4;padding:8px 14px;max-height:115px;overflow:auto;overflow-wrap:anywhere}
+#boats #bCredit summary{cursor:pointer;color:var(--mint)}
+#boats #bSources{white-space:pre-line;margin-top:4px}
+#boats #bFilter{width:100%;background:#142936;color:#e5f3fa;border:1px solid #39505e;padding:8px 10px;font-size:13px;margin-top:9px;border-radius:9px}
+#boats #bHint{font-size:12px;margin:6px 16px;color:#ffc477}
+#boats #bHint:empty{display:none}
+#boats .pInfo{max-height:calc(100% - 96px);font-variant-numeric:tabular-nums}
+#boats #bMode{max-width:164px}
+#boats .pSide{min-width:0}
+#boats #bMapped{white-space:nowrap}
+@media(max-width:980px){#boats .pTop{padding:9px 12px}#boats #bStatus{font-size:12px}#boats .pKey{font-size:10px;gap:9px}}
+#boats #bListen[aria-pressed=true]{background:var(--mint);color:#0a1822}
+#boats #bRadio{min-width:0;grid-template-columns:minmax(0,1fr);flex:none}
+#boats #bRadio strong{color:#ecf6fa}
+#boats #bRadioState{margin-left:auto}
+#boats #bRadioState.live{color:var(--mint)}
+#boats #bLevel{min-width:4em;text-align:right;color:var(--mint);font-variant-numeric:tabular-nums}
+#boats #bRadioNote{line-height:1.4}
+#boats #bRadioNote:empty{display:none}
+#boats #bBand{border-radius:7px;border:1px solid #39505e;min-height:36px}
+#boats #bList{min-height:70px}
+#boats #bCredit[open]{flex:none;max-height:100px}
+#boats .hasPhoto #bKind{color:#e1eef5}
+#boats .hasPhoto #bOrigin{margin-top:auto;padding-top:40px}
+#boats #bPhoto{text-align:right;line-height:1.35}
+</style>
+<dialog id="boats" aria-labelledby="bTitle">
+<div class="pTop"><div class="pLogo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v3M6 11V5h12v6M5 17l-2-5 9-3 9 3-2 5M12 9v8M2 20q2 1.8 5 0 2.5 1.8 5 0 2.5 1.8 5 0 3 1.8 5 0"/></svg></div>
+<div><div id="bTitle" class="pTitle">Boat mode</div><small id="bSubtitle">Marine AIS · VHF</small></div>
+<select id="bMode" aria-label="Boat mode source" title="Online and Both send the map area to Open Waters"><option value="local">Local SDR</option><option value="online">Online</option><option value="both">Both sources</option></select>
+<div id="bStatus" role="status"><span class="pDot"></span><span id="bState">Connecting</span></div><span id="bClock"></span>
+<button id="bExit" aria-label="Close Boat mode" title="Close Boat mode"><svg viewBox="0 0 24 24"><path d="m5 5 14 14 M19 5 5 19"/></svg></button></div>
+<div class="pMain"><div class="pStage">
+<div id="bMap" aria-label="Vessel map"></div><div class="pTools"></div>
+<div class="pInfo" hidden><div id="bPortrait"><div class="pLine"><strong id="bName"></strong><button id="bDeselect" aria-label="Clear selection"><svg viewBox="0 0 24 24"><path d="m5 5 14 14 M19 5 5 19"/></svg></button></div>
+<small id="bKind"></small><div id="bOrigin"></div>
+<a id="bPhoto" hidden target="_blank" rel="noopener noreferrer"><span id="bCreditLine"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18L19 5M7 5h12v12"/></svg></a></div>
+<div class="pValues"><div><small>Speed over ground</small><b id="bSpeed"></b></div><div><small>Course</small><b id="bCourse"></b></div><div><small>Heading</small><b id="bHeading"></b></div><div><small>From receiver</small><b id="bDist"></b></div></div>
+<dl class="bData"></dl>
+<div class="pLine"><button id="bFollow" aria-pressed="false">Follow</button><small id="bAge"></small></div></div>
+<div id="bWait"></div>
+<div class="pFoot"><div class="pKey"><span style="color:#71f2d1"><i></i>Local SDR</span><span style="color:#b49aff"><i></i>Online</span><span style="color:#ffc477"><i></i>Selected</span><span style="color:#ffc477"><i></i>Vessel track</span></div>
+<div class="pCredit">Natural Earth · For reference only <a id="bProvider" target="_blank" rel="noopener noreferrer" href="https://openwaters.io/ais/" hidden>· Open Waters AIS</a></div></div>
+</div>
+<div class="pSide"><div class="pHead">
+<div class="pLine"><strong>Vessels <span id="bCount">0</span></strong><span id="bMapped"></span></div>
+<div class="pSearch"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M15 15l5 5"/></svg><input type="search" autocomplete="off" id="bQuery" placeholder="Name, callsign or MMSI" aria-label="Search vessels"></div>
+<select id="bFilter" aria-label="Filter vessels"><option value="">All vessels</option><option>Cargo</option><option>Tanker</option><option>Passenger</option><option>Fishing</option><option>Sailing</option><option>Pleasure craft</option><option>Service</option><option>Other</option></select></div>
+<div class="pCols"><span>Vessel / MMSI</span><span>Course</span><span>Knots</span></div>
+<div id="bList"><div id="bEmpty"></div></div>
+<div id="bHint"></div>
+<details id="bCredit" hidden><summary>Online coverage &amp; sources</summary><div id="bSources"></div></details>
+<section class="pAir" id="bRadio" aria-label="Marine radio">
+<div><strong>Marine radio</strong><small id="bRadioState" role="status">NFM</small></div>
+<select id="bBand" aria-label="Marine radio channel"></select>
+<div><button id="bListen" aria-pressed="false" type="button">Listen</button><input id="bVolume" type="range" min="0" max="100" aria-label="Marine radio volume"></div>
+<div><label for="bSquelch" title="Move fully left to hear background noise. Raise to silence weak signals.">Squelch</label><input id="bSquelch" type="range" min="0" max="30" value="6"><output id="bLevel" for="bSquelch">6 dB</output></div>
+<small id="bRadioNote"></small>
+</section>
+<div class="pStats"><span id="bMessages"></span><span id="bHz"></span></div>
+</div></div></dialog>

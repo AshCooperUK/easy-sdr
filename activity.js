@@ -67,7 +67,7 @@
   }
   const open=icon(node("button"),"activity","Activity · Recording library");
   open.id="openActivity";open.setAttribute("aria-haspopup","dialog");open.setAttribute("aria-controls","activity");
-  (el("openTV")||document.querySelector(".radio header span")).before(open);
+  el("openTV").after(open);
   el("actTitle").before(glyph("activity"));
   el("actEmpty").prepend(glyph("audio"));
   icon(el("actReload"),"refresh","Refresh recordings").onclick=()=>load(true);

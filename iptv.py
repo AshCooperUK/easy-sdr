@@ -351,24 +351,62 @@ class Hub:
                 feed = self.feeds.get(i)
                 activity = ('TV' if feed.key[0]=='TV' else 'Radio') if feed else (
                     'TV scan' if i in self.scans else 'Radio' if radio.tabs else 'Idle')
-                rows.append(dict(device,role=self.assignments.role(i),activity=activity))
+                hz = []
+                services = set()
+                if feed:
+                    hz = [feed.key[1]]
+                    services = {p.service for p in feed.pipes}
+                elif radio.tv_active=='boat':
+                    activity='Boat mode'
+                    hz=[161975000,162025000]
+                    services.add('web')
+                elif radio.tv_active=='plane':
+                    activity='Plane mode'
+                    hz=[1090000000]
+                    services.add('web')
+                elif i in self.scans:
+                    services.add('web')
+                    if getattr(radio,'scan_hz',None):
+                        hz = [radio.scan_hz]
+                elif getattr(radio,'guide_active',False) is True:
+                    activity='Guide refresh'
+                    services.add('guide')
+                    if getattr(radio,'scan_hz',None):
+                        hz = [radio.scan_hz]
+                elif radio.tabs:
+                    tabs = tuple(radio.tabs)
+                    plan = radio.current_plan()
+                    if isinstance(plan,(list,tuple)):
+                        hz = sorted({c[0] for c in plan if c})
+                    if radio.recording_tab is not None:
+                        services.add('record')
+                        activity='Recording' if getattr(radio.remote.call,'recording',False) is True else 'Recording armed'
+                    if any(t is not radio.recording_tab for t in tabs):
+                        services.add('web')
+                    selected = next((getattr(t,'selected_hz',0) for t in reversed(tabs)
+                                     if getattr(t,'selected_hz',0) in hz),None)
+                    if selected:
+                        hz = [selected] + [v for v in hz if v!=selected]
+                rows.append(dict(device,role=self.assignments.role(i),activity=activity,
+                                 frequencies=hz,services=sorted(services)))
             return dict(receivers=rows)
 
     def radio_device(self,record=False):
         """A probe or server recording may follow an existing radio panel."""
         with self.lock:
             self.assignments.detect(self.count())
-            options = [i for i in self.assignments.candidates('radio')
+            service = 'record' if record else 'web'
+            options = [i for i in self.assignments.candidates('radio',service=service)
                        if i not in self.scans and i not in self.feeds and not self.device(i).tv_active]
             if record:
                 # Continue the panel's existing capture when the browser closes.
-                options.sort(key=lambda i:not self.device(i).tabs)
+                options.sort(key=lambda i:(self.assignments.role(i)!='record',not self.device(i).tabs))
             return self.device(options[0]) if options else None
 
     def guide_device(self):
         with self.lock:
             self.assignments.detect(self.count())
-            for i in self.assignments.candidates('tv'):
+            for i in self.assignments.candidates('tv',service='guide'):
                 radio = self.device(i)
                 if i not in self.scans and i not in self.feeds and not radio.tabs and not radio.tv_active:
                     return radio
@@ -388,14 +426,14 @@ class Hub:
         with self.lock:
             total = self.count()
             self.assignments.detect(total)
-            for index in self.assignments.candidates('radio'):
+            for index in self.assignments.candidates('radio',service='web'):
                 radio = self.device(index)
                 if index in self.feeds or index in self.scans or radio.tv_active or radio.tabs:
                     continue
                 break
             else:
                 # A single receiver retains the original tab sharing and pause behaviour.
-                radio = self.radio if total==1 and self.assignments.role(0)!='tv' else None
+                radio = self.radio if total==1 and self.assignments.role(0) in ('web','radio','both') else None
             if radio:
                 with radio.lock:
                     radio.tabs[tab] = None
@@ -409,17 +447,17 @@ class Hub:
             def allowed():
                 with self.lock:
                     return (not self.closed and radio.index<len(self.assignments.devices)
-                            and self.assignments.role(radio.index)!='tv')
+                            and self.assignments.role(radio.index) in ('web','radio','both'))
             radio.handle(socket,tab,allowed)
         finally:
             with self.lock:
                 self.lock.notify_all()
 
-    def available(self,total,kind='tv'):
+    def available(self,total,kind='tv',service='web'):
         # Leave the first device available to the panel, recorder and guide
         # whenever possible. Keep the original pause/resume on single SDRs.
         self.assignments.detect(total)
-        for i in self.assignments.candidates(kind,reverse=True):
+        for i in self.assignments.candidates(kind,reverse=True,service=service):
             if i in self.feeds or i in self.scans:
                 continue
             radio = self.device(i)
@@ -427,17 +465,17 @@ class Hub:
                 return i
         return None
 
-    def choose(self,key,total):
+    def choose(self,key,total,service='iptv'):
         kind = 'tv' if key[0]=='TV' else 'radio'
         self.assignments.detect(total)
         for feed in self.feeds.values():
             if (feed.key==key and not feed.stop.is_set() and feed.index<total
-                    and self.assignments.role(feed.index) in (kind,'both')):
+                    and self.assignments.role(feed.index) in (kind,'both',service)):
                 return feed
         # Wait for a closing feed rather than opening the same signal twice.
         if any(feed.key==key and feed.stop.is_set() for feed in self.feeds.values()):
             return None
-        index = self.available(total,kind)
+        index = self.available(total,kind,service)
         return Feed(index,key) if index is not None else None
 
     def run(self,feed,item,owner):
@@ -461,14 +499,17 @@ class Hub:
                 self.lock.notify_all()
 
     @contextlib.contextmanager
-    def subscribe(self,item,browser=False,timeout=2.5,cancelled=lambda:False):
+    def subscribe(self,item,browser=False,timeout=2.5,cancelled=lambda:False,service='iptv'):
+        if browser:
+            service = 'web'
         key = tune_key(item)
         pipe = queue.Queue(maxsize=48)
         with self.lock:
-            feed = self.lock.wait_for(lambda:self.closed or cancelled() or self.choose(key,self.count()),timeout=timeout)
+            feed = self.lock.wait_for(lambda:self.closed or cancelled() or self.choose(key,self.count(),service),timeout=timeout)
             if not isinstance(feed,Feed):
                 raise Busy()
             self.viewers[pipe] = item['name']
+            pipe.service = service
             feed.pipes.add(pipe)
             if browser:
                 self.browser_pipes.add(pipe)
@@ -488,20 +529,20 @@ class Hub:
                     feed.stop.set()
                 self.lock.notify_all()
 
-    def play(self,item,write,disconnected=lambda:False):
+    def play(self,item,write,disconnected=lambda:False,service='iptv'):
         """Wait on the original network connection. Only capacity failures get a notice."""
         def stopped():
             return self.closed or disconnected()
         with contextlib.ExitStack() as stack:
             offset = 0
             try:
-                pipe = stack.enter_context(self.subscribe(item,cancelled=disconnected))
+                pipe = stack.enter_context(self.subscribe(item,cancelled=disconnected,service=service))
             except Busy:
                 if stopped():
                     return
                 def retry():
                     try:
-                        return stack.enter_context(self.subscribe(item,timeout=0,cancelled=disconnected))
+                        return stack.enter_context(self.subscribe(item,timeout=0,cancelled=disconnected,service=service))
                     except Busy:
                         return None
                 pipe,offset = wait_for_tuner(item,write,retry,stopped)
@@ -544,6 +585,7 @@ class Hub:
             raise RuntimeError('Another TV is using the receiver.')
         finally:
             with self.lock:
+                self.device(index).scan_hz = None
                 self.scans.discard(index)
                 self.lock.notify_all()
 

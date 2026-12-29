@@ -250,7 +250,10 @@
 
   const open=document.createElement("button");
   open.id="openTV";
-  open.textContent="Freeview TV";
+  open.type="button";
+  open.title="Freeview TV";
+  open.setAttribute("aria-label",open.title);
+  open.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>';
   open.setAttribute("aria-haspopup","dialog");
   open.setAttribute("aria-controls","freeview");
   badge.before(open);
@@ -425,6 +428,7 @@
     wantedSid=null;
     favourites=null;
     panel.showModal();
+    window.mobileRadio?.off();
     guideTimer=setInterval(refreshGuide,5000);
     video.volume=volume.valueAsNumber/100;
     video.muted=muted;
@@ -488,6 +492,7 @@
   }
   byId("tvBack").onclick=()=>panel.close();
   panel.onclose=()=>{
+    window.mobileRadio?.play();
     clearInterval(guideTimer);
     guide.close();
     tv?.close();tv=null;

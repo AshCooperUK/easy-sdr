@@ -6,6 +6,11 @@ ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'dist'
 GUIDE=ROOT/'output/pdf/Easy SDR Quick Start.pdf'
 BASE=[
+    'drive.html','drive.js','app.webmanifest','icon-192.png','icon-512.png','icon-mask.png','worker.js',
+    'test_dashboard.py','test_plane.py','test_plane_windows.py','test_boat.py','test_flights.py','test_airband.py','test_airband.js',
+    'plane.py','plane_windows.py','plane.html','plane.js','plane.json.gz','flights.py','airvoice.py',
+    'leaflet.js','leaflet.css','Leaflet-LICENSE.txt','Flight-Sources.txt','airports.json.gz','airframes.gz',
+    'airband.json.gz','registry.zip','boat.js','boat.html','boat.py','readsb-adc080d.tar.xz','aiscatcher-0.71.tar.gz',
     'activity.py','activity.html','activity.js','test_activity.py',
     'gain_memory.py','test_gain_memory.py','test_parallel_pmr.py','test_parallel_banks.py',
     'test_parallel_windows.js','test_parallel_pmr.js',
@@ -31,11 +36,26 @@ WINDOWS=['dab-worker.exe','datv-worker.exe','Start Scanner.cmd','Start Receiver.
          'Start Docker.cmd','launch.py']
 
 
-def build(name,windows=False):
+def build(name,windows=False,mac_workers=()):
     file=OUT/('Easy-SDR-'+name+'.zip')
     mac=name=='macOS'
     with ZipFile(file,'w',compression=ZIP_DEFLATED,compresslevel=6) as package:
         package.write(GUIDE,GUIDE.name)
+        speech_dirs={'model','fr','de','es','mac'} if mac else {'model','fr','de','es','x64','arm64'}
+        if windows:speech_dirs.add('windows')
+        for path in sorted((ROOT/'speech').rglob('*')):
+            rel=path.relative_to(ROOT/'speech')
+            if path.is_file() and (rel.parts[0] in speech_dirs or rel.name in ('NOTICE','LICENSE')):
+                package.write(path,'speech/'+rel.as_posix())
+        if not windows:
+            package.write(ROOT/'pymodes.whl','pymodes.whl')
+        for arch in mac_workers:
+            base=OUT/'mac-radio'/arch
+            for part in ('AIS-catcher','librtlsdr.dylib','libusb-1.0.0.dylib','rtl-LICENSE','usb-LICENSE'):
+                info=ZipInfo.from_file(base/part,'mac-radio/'+arch+'/'+part)
+                info.create_system=3
+                info.external_attr=0o100755 << 16
+                package.writestr(info,(base/part).read_bytes(),compress_type=ZIP_DEFLATED)
         for filename in BASE+(WINDOWS if windows else []):
             if mac and filename in ('Start Scanner.command','Dockerfile','.dockerignore','compose.yaml','compose.usb.yaml','verify_install.py'):
                 continue
@@ -69,6 +89,6 @@ def build(name,windows=False):
 
 if __name__=='__main__':
     OUT.mkdir(exist_ok=True)
-    build('Docker')
-    build('macOS')
+    build('Docker',mac_workers=('x86_64','aarch64'))
+    build('macOS',mac_workers=('x86_64','aarch64'))
     build('Windows-x64',windows=True)

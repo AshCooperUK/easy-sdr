@@ -1,0 +1,232 @@
+<style>
+#pSettings[hidden]{display:none!important}
+#openPlane{display:none;flex:none;width:36px;min-height:34px;padding:0;place-items:center;color:var(--action);margin-left:auto;box-shadow:none;border-radius:9px}
+#openPlane svg{width:22px;height:22px;fill:currentColor}
+@media(min-width:768px) and (min-height:550px){
+ #openPlane:not([hidden]){display:grid}
+ #openPlane:not([hidden])+#openDrive{margin-left:0}
+}
+:is(#planes,#boats){--mint:#71f2d1;--line:#29414f;--quiet:#a1baca;--sea:#0b1c28;--lilac:#b49aff;--amber:#ffc477;
+ color-scheme:dark;font:500 14px/1.35 system-ui,sans-serif;color:#ecf6fa;background:#111f29;
+ position:fixed;inset:0;width:100%;max-width:none;height:100dvh;max-height:none;padding:0;
+ border:none;border-radius:0;margin:0;overflow:hidden;box-shadow:0 15px 80px #0009}
+:is(#planes,#boats)[open]{display:flex;flex-direction:column}
+:is(#planes,#boats)::backdrop{background:#030a11ed}
+:is(#planes,#boats) *{box-sizing:border-box}
+:is(#planes,#boats) [hidden]{display:none!important}
+:is(#planes,#boats) button,:is(#planes,#boats) input{font:inherit;color:inherit;border:1px solid #39505e;border-radius:10px;background:#1b303d;min-height:40px;padding:0 12px;box-shadow:none}
+:is(#planes,#boats) button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+:is(#planes,#boats) button:hover{background:#29424e}
+:is(#planes,#boats) button:focus-visible,:is(#planes,#boats) input:focus{outline:2px solid var(--mint);outline-offset:-2px}
+:is(#planes,#boats) button:disabled{opacity:.45;cursor:default}
+:is(#planes,#boats) svg:not(.leaflet-zoom-animated){width:19px;height:19px;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;fill:none}
+:is(#planes,#boats) .pTop{display:flex;align-items:center;gap:14px;padding:15px 19px;border-bottom:1px solid var(--line)}
+:is(#planes,#boats) .pLogo{display:grid;place-items:center;background:#173b3e;border:1px solid #296562;color:var(--mint);width:44px;height:44px;border-radius:13px}
+:is(#planes,#boats) .pLogo svg{width:25px;height:25px;fill:currentColor;stroke:none}
+:is(#planes,#boats) .pTitle{font-weight:740;font-size:21px;letter-spacing:-.03em}
+:is(#planes,#boats) small{color:var(--quiet);font-size:12px;display:block}
+:is(#planes,#boats) .pDot{width:8px;height:8px;background:currentColor;border-radius:50%;box-shadow:0 0 0 4px #ffffff0d}
+:is(#planes,#boats) :is(#pStatus,#bStatus){margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--amber);font-size:13px}
+:is(#planes,#boats) :is(#pStatus,#bStatus).live{color:var(--mint)}
+:is(#planes,#boats) :is(#pClock,#bClock){font:13px ui-monospace,Consolas,monospace;color:#c0d5df;border-left:1px solid var(--line);padding-left:16px}
+:is(#planes,#boats) :is(#pExit,#bExit){width:41px;padding:0}
+:is(#planes,#boats) .pMain{display:grid;grid-template-columns:minmax(0,1fr) clamp(310px,27vw,380px);flex:1;min-height:0}
+:is(#planes,#boats) .pStage{position:relative;isolation:isolate;min-width:0;overflow:hidden;background:#0c2030}
+:is(#pMap,#bMap){position:absolute;inset:0;z-index:0;background:radial-gradient(ellipse at 50% 44%,#112837,#091721);font:inherit}
+:is(#pMap,#bMap):before{position:absolute;content:"";inset:0;background-image:linear-gradient(#88d0fc0a 1px,transparent 1px),linear-gradient(90deg,#88d0fc0a 1px,transparent 1px);background-size:62px 62px}
+:is(#pMap,#bMap) .leaflet-marker-icon{background:none;border:0}
+:is(#pMap,#bMap) .pCity,:is(#pMap,#bMap) .pAirport{white-space:nowrap;text-shadow:0 1px 3px #06131f,0 0 3px #071522;font-size:12px;color:#b7cddb;font-weight:630;pointer-events:none}
+:is(#pMap,#bMap) .pCity:before{content:"";display:inline-block;border-radius:50%;width:5px;height:5px;margin-right:5px;background:#9cb7c9;vertical-align:2px}
+:is(#pMap,#bMap) .pAirport{color:#a0c7e8;font-size:11px;letter-spacing:.05em}
+:is(#pMap,#bMap) .pAirport:before{content:"";display:inline-block;width:7px;height:7px;transform:rotate(45deg);border:1px solid #95b7da;margin-right:6px}
+:is(#planes,#boats) :is(#pMode,#bMode){width:auto;max-width:188px;height:40px;padding:0 10px;font-size:14px;background:#1b303d;border:1px solid #39505e;color:#cce3ed;border-radius:9px}
+:is(#planes,#boats) :is(#pArea,#bArea){position:absolute;bottom:68px;right:14px;color:var(--mint);background:#122c35}
+#pCredit{color:#a1baca;pointer-events:auto;margin-left:8px}
+:is(#planes,#boats) a:focus-visible{outline:2px solid var(--mint)}
+@media(max-width:980px){:is(#planes,#boats) :is(#pClock,#bClock){display:none}:is(#planes,#boats) .pCols{font-size:10px;padding-inline:12px}:is(#planes,#boats) .pTop{gap:9px}:is(#planes,#boats) :is(#pMode,#bMode){font-size:13px;max-width:165px}}
+:is(#pMap,#bMap) .pJet{display:grid;place-items:center;color:var(--lilac);cursor:pointer;border-radius:50%;pointer-events:auto}
+:is(#pMap,#bMap) .pJet.local{color:var(--mint)}
+:is(#pMap,#bMap) .pJet.late svg{opacity:.65}
+:is(#pMap,#bMap) .pJet.chosen{background:#ffc47721;border:2px solid #ffc477;box-shadow:0 0 0 5px #ffc47719}
+:is(#planes,#boats) :is(#pMap,#bMap) .pJet:not(.local) svg{fill:#292443;stroke:var(--lilac);stroke-width:1.8}
+:is(#pMap,#bMap) .pJet:hover span[hidden],:is(#pMap,#bMap) .pJet:focus span[hidden]{display:block!important}
+:is(#planes,#boats) .pSignal{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+:is(#planes,#boats) .pCode{display:flex;align-items:center;gap:6px;color:var(--quiet);font-size:12px}
+:is(#planes,#boats) #pSquawk{font:700 15px ui-monospace,monospace;font-variant-numeric:tabular-nums;letter-spacing:.06em;color:#e6f6ff}
+:is(#planes,#boats) #pOrigin{font-size:12px;font-weight:650;margin-top:2px;text-align:left}
+:is(#planes,#boats) .pRow small{white-space:nowrap}
+:is(#planes,#boats) .pInfo .pLine small{flex-shrink:1}
+:is(#planes,#boats) .pInfo .pLine{gap:7px}
+:is(#planes,#boats) #pState{max-width:200px}
+:is(#planes,#boats) .pKey span:nth-child(2) i{background:transparent;border:1px solid currentColor}
+:is(#planes,#boats) :is(#pMap,#bMap) .pJet svg{width:26px;height:26px;stroke:#0b1624;stroke-width:1.1;fill:currentColor;filter:drop-shadow(0 1px 2px #001)}
+:is(#pMap,#bMap) .pJet span{position:absolute;top:39px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:11px;font-weight:700;letter-spacing:.03em;color:#fff;background:#0b1829e8;padding:2px 6px;border-radius:5px}
+:is(#pMap,#bMap) .pJet.chosen span{border:1px solid var(--amber);background:#29231a;color:var(--amber)}
+:is(#planes,#boats) .pTools{position:absolute;top:16px;right:16px;display:grid;gap:7px}
+:is(#planes,#boats) .pTools button{background:#102430ef;width:42px;padding:0}
+:is(#planes,#boats) .pTools button:hover{color:var(--mint);background:#1c3947}
+:is(#planes,#boats) .pInfo{position:absolute;left:16px;top:16px;width:min(310px,calc(100% - 90px));background:#0c1d29f5;border:1px solid #355567;padding:14px 16px;border-radius:14px;box-shadow:0 7px 26px #0004}
+:is(#planes,#boats) .pLine{display:flex;align-items:center;gap:10px}
+:is(#planes,#boats) .pInfo strong{font-size:21px;letter-spacing:.015em;color:var(--mint)}
+:is(#planes,#boats) .pInfo button{min-height:34px;padding:0 9px}
+:is(#planes,#boats) :is(#pDeselect,#bDeselect){margin-left:auto;background:none;border:0}
+:is(#planes,#boats) .pValues{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0;font-variant-numeric:tabular-nums}
+:is(#planes,#boats) .pValues b{font-size:16px;font-weight:650}
+:is(#planes,#boats) #pFollow[aria-pressed=true]{background:#164339;border-color:#47ac94;color:var(--mint)}
+:is(#planes,#boats) :is(#pWait,#bWait){position:absolute;bottom:76px;left:50%;transform:translateX(-50%);text-align:center;width:max-content;max-width:88%;padding:10px 14px;border-radius:12px;background:#0b1c28ed;border:1px solid #324959;pointer-events:none}
+:is(#planes,#boats) .pFoot{background:linear-gradient(transparent,#07141ef5 49%);padding:36px 16px 12px;position:absolute;bottom:0;left:0;right:0;font-size:11px;pointer-events:none;color:#bfd1de}
+:is(#planes,#boats) .pKey{display:flex;gap:15px;align-items:center;margin-bottom:5px;flex-wrap:wrap}
+:is(#planes,#boats) .pKey i{display:inline-block;background:currentColor;border-radius:50%;width:7px;height:7px;margin-right:5px}
+:is(#planes,#boats) .pKey span:last-child{margin-left:auto}
+:is(#planes,#boats) .pKey span:last-child i{width:20px;height:2px;vertical-align:3px}
+:is(#planes,#boats) .pCredit{color:#8eaabc;font-size:11px}
+:is(#planes,#boats) .pSide{display:flex;flex-direction:column;min-height:0;background:#101f2a;border-left:1px solid var(--line);font-variant-numeric:tabular-nums}
+:is(#planes,#boats) .pHead{padding:18px 16px 11px}
+:is(#planes,#boats) .pHead strong{font-size:18px}
+:is(#planes,#boats) :is(#pCount,#bCount){color:var(--mint);margin-left:7px}
+:is(#planes,#boats) :is(#pMapped,#bMapped){margin-left:auto;font-size:12px;color:#b7cfde}
+:is(#planes,#boats) .pSearch{margin-top:15px;position:relative}
+:is(#planes,#boats) .pSearch svg{position:absolute;left:11px;top:11px;color:var(--quiet)}
+:is(#planes,#boats) :is(#pQuery,#bQuery){width:100%;background:#0a1822;padding-left:37px;font-size:14px}
+:is(#planes,#boats) :is(#pQuery,#bQuery)::placeholder{color:#94afbf}
+:is(#planes,#boats) .pCols,:is(#planes,#boats) .pRow{display:grid;grid-template-columns:1.35fr .85fr .8fr;align-items:center;text-align:right;gap:3px}
+:is(#planes,#boats) .pCols{padding:4px 16px 10px;font-size:12px;color:var(--quiet);border-bottom:1px solid var(--line)}
+:is(#planes,#boats) .pCols span:first-child,:is(#planes,#boats) .pRow span:first-child{text-align:left}
+:is(#planes,#boats) :is(#pList,#bList){overflow:auto;overscroll-behavior:contain;flex:1;scrollbar-width:thin;scrollbar-color:#3c5a69 transparent}
+:is(#planes,#boats) .pRow{width:100%;border:none;border-bottom:1px solid #223846;border-radius:0;background:transparent;min-height:62px;padding:9px 16px;font-size:14px}
+:is(#planes,#boats) .pRow[aria-pressed=true]{background:#30312e;box-shadow:inset 3px 0 var(--amber);color:#ffdbab}
+:is(#planes,#boats) .pRow b{display:block;white-space:nowrap}
+:is(#planes,#boats) .pRow small{font-size:11px;margin-top:3px}
+:is(#planes,#boats) .pRow b:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--dot);margin-right:7px;vertical-align:2px}
+:is(#planes,#boats) :is(#pEmpty,#bEmpty){text-align:center;color:#a6bfce;margin:26px 22px;line-height:1.55}
+:is(#planes,#boats) .pStats{padding:12px 16px;display:flex;justify-content:space-between;gap:6px;border-top:1px solid var(--line);font-size:12px;color:var(--quiet)}
+@media(max-width:980px){:is(#planes,#boats) .pMain{grid-template-columns:minmax(0,1fr) 288px}:is(#planes,#boats) .pRow{font-size:13px;padding:8px 12px}:is(#planes,#boats) .pKey{gap:8px}:is(#planes,#boats) .pInfo{top:10px;left:10px}:is(#planes,#boats) .pTools{top:10px;right:10px}}
+@media(max-height:680px){:is(#planes,#boats) .pTop{padding:9px 16px}:is(#planes,#boats) .pInfo{padding:9px 12px}:is(#planes,#boats) .pValues{margin:7px 0;gap:4px}}
+html:has(:is(#planes,#boats)[open]),body:has(:is(#planes,#boats)[open]){overflow:hidden}
+:is(#planes,#boats) .pInfo{width:min(342px,calc(100% - 84px));max-height:calc(100% - 83px);overflow:auto;scrollbar-width:thin}
+:is(#planes,#boats) .pBio{display:flex;align-items:center;gap:10px;margin:11px 0 8px;padding-top:10px;border-top:1px solid var(--line)}
+:is(#planes,#boats) #pBrand{width:39px;height:39px;background:white;border-radius:9px;object-fit:contain;padding:3px}
+:is(#planes,#boats) .pBio small,:is(#planes,#boats) #pDist{display:block;margin-top:3px}
+:is(#planes,#boats) #pRoute{padding:8px 9px;background:#172f3f;border-radius:8px;font-size:13px}
+:is(#planes,#boats) .pSide{overflow:auto}:is(#planes,#boats) :is(#pList,#bList){min-height:65px}:is(#planes,#boats) .pAir{padding:12px 15px;display:grid;gap:8px;border-top:1px solid var(--line);background:#132632}
+:is(#planes,#boats) .pAir select{min-width:0;width:100%;font-size:13px;padding:8px;color:#daeaf5;background:#0a1822}
+:is(#planes,#boats) .pAir label,:is(#planes,#boats) .pAir div{display:flex;align-items:center;gap:8px;font-size:13px}
+:is(#planes,#boats) .pAir input[type=range]{flex:1;min-width:44px;width:60px}
+:is(#planes,#boats) #pAirLevel{min-width:4em;text-align:right;color:var(--mint);font-variant-numeric:tabular-nums}
+:is(#planes,#boats) .pAir input[type=checkbox]{width:17px;height:17px;accent-color:var(--mint)}
+:is(#planes,#boats) .pAir button,:is(#planes,#boats) #pMore{font-size:13px;min-height:36px;padding:6px 12px}
+#planes .airHeader{justify-content:space-between}
+#planes #pNearby{color:var(--mint);font-size:11px}
+#planes #pAirState{display:block;margin-top:3px;color:#c4d7e4;font-size:12px}
+#planes .pAir label[for],#planes .pAir label:has(input[type=range]){font-variant-numeric:tabular-nums}
+#planes #pLoud{min-width:4em;text-align:right;color:var(--mint)}
+#planes #pListen{background:var(--mint);color:#082024;min-height:41px;min-width:116px;white-space:nowrap;font-size:14px;box-shadow:none;border:1px solid var(--mint)}
+#planes #pListen[aria-pressed=true]{color:var(--mint);background:#153b3e}
+#planes #pListen:hover{filter:brightness(1.1)}
+:is(#planes,#boats) :is(#pMap,#bMap) .pHome{display:grid;place-items:center;color:#8ddfff;background:#143647;border:1px solid #8ddfff;border-radius:50%;box-shadow:0 0 0 5px #8ddfff25}
+:is(#planes,#boats) :is(#pMap,#bMap) .pJet.heard{outline:3px solid #ff97c5;box-shadow:0 0 0 8px #ff97c537}
+:is(#planes,#boats) :is(#pMap,#bMap) .pJet.mil:after{content:'M';position:absolute;right:-3px;top:-4px;color:#091520;background:var(--military);border-radius:3px;padding:0 2px;font:bold 10px/13px system-ui}
+:is(#planes,#boats) .pAir #pHeard{color:#ffb3d5;background:transparent;padding:0;text-align:left}
+:is(#planes,#boats) #pMore{width:100%}
+:is(#planes,#boats) :is(#pHome,#bHome){color:#8ddfff}
+:is(#planes,#boats) [hidden]{display:none!important}
+:is(#planes,#boats) .leaflet-tooltip{background:#102a3b;color:#bce4ff;border:1px solid #5d8ca3;box-shadow:none;font:600 12px system-ui;padding:4px 7px}
+:is(#planes,#boats) .leaflet-tooltip-bottom:before{border-bottom-color:#5d8ca3}
+@media(max-height:680px){:is(#planes,#boats) .pHead{padding-block:7px}:is(#planes,#boats) .pSearch{margin-top:5px}:is(#planes,#boats) .pAir{gap:5px;padding:7px 12px}:is(#planes,#boats) .pStats{padding:7px 12px}}
+:is(#planes,#boats) #pBar{width:100%;height:7px;accent-color:var(--mint)}
+:is(#planes,#boats) #pExpanded{padding:10px 0;margin:0 0 10px;border-block:1px solid var(--line);font-size:12px}
+:is(#planes,#boats) #pExpanded summary{cursor:pointer;font-weight:700;color:var(--mint);font-size:14px}
+:is(#planes,#boats) #pFacts h4{font-size:11px;color:var(--mint);text-transform:uppercase;letter-spacing:.09em;margin:15px 0 6px}
+:is(#planes,#boats) #pFacts dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);margin:0;align-items:baseline;font-size:12px;line-height:1.4}
+:is(#planes,#boats) #pFacts dt,:is(#planes,#boats) #pFacts dd{margin:0;padding:4px 0;overflow-wrap:anywhere}
+:is(#planes,#boats) #pFacts dt{color:#a8c1d2}
+:is(#planes,#boats) #pFacts dd{text-align:right;font-variant-numeric:tabular-nums;color:#ebf8ff;font-weight:650}
+:is(#planes,#boats) #pRecent{display:inline-block;color:var(--mint);margin-top:8px}
+:is(#planes,#boats) #pNotes,:is(#planes,#boats) #pArchive{display:block;line-height:1.4;margin-top:6px;font-size:11px}
+:is(#planes,#boats) #pExpanded [hidden]{display:none}
+:is(#planes,#boats) #pPorts{white-space:pre-line;line-height:1.65;margin-top:7px}
+:is(#planes,#boats) #pPorts{color:#c4e5ff}
+:is(#planes,#boats) #pExternal{display:inline-block;margin-top:9px;color:var(--mint)}
+:is(#planes,#boats) #pChart{width:100%;background:#081721;border-radius:6px;margin:8px 0}
+:is(#planes,#boats) #pHist{display:block}
+:is(#planes,#boats){--military:#ff8270}
+:is(#planes,#boats) :is(#pMap,#bMap) .pJet.mil{color:var(--military)}
+:is(#planes,#boats) :is(#pMap,#bMap) .pJet.mil:not(.local) svg{fill:#3e242b;stroke:var(--military)}
+:is(#planes,#boats) :is(#pMap,#bMap) .pJet.mil:not(.chosen) span{color:#ff9988}
+:is(#planes,#boats) #pSpoken{display:flex;align-items:baseline;gap:8px;margin:2px 0 9px;color:#e0edf6;line-height:1.4;text-align:left}
+:is(#planes,#boats) #pCallKind{flex:none;color:#a6c2d4;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+:is(#planes,#boats) #pCallWords{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+:is(#pMap,#bMap) .pCountry{display:grid;place-items:center;pointer-events:none;color:#9ebdce;opacity:.76;text-transform:uppercase;font-weight:720;letter-spacing:.11em;text-shadow:0 1px 4px #091923,0 0 10px #0d2029;white-space:nowrap}
+:is(#planes,#boats) :is(#pTraffic,#bTraffic){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:3px;margin-top:12px;background:#091923;border:1px solid var(--line);border-radius:11px}
+:is(#planes,#boats) :is(#pTraffic,#bTraffic) button{min-height:35px;padding:0 4px;border:0;border-radius:8px;background:transparent;color:#b6cbd9;font-size:13px;font-weight:650}
+:is(#planes,#boats) :is(#pTraffic,#bTraffic) button:hover{background:#223946;color:#fff}
+:is(#planes,#boats) :is(#pTraffic,#bTraffic) button[aria-pressed=true]{background:var(--mint);color:#092027}
+:is(#planes,#boats) :is(#pTraffic,#bTraffic) button[value=military][aria-pressed=true]{background:var(--military)}
+:is(#planes,#boats) :is(#pTraffic,#bTraffic) button:focus-visible{outline:2px solid #fff;outline-offset:1px}
+:is(#planes,#boats) :is(#pTraffic,#bTraffic) + .pSearch{margin-top:9px}
+@media(max-height:680px){:is(#planes,#boats) :is(#pTraffic,#bTraffic),:is(#planes,#boats) :is(#pTraffic,#bTraffic) + .pSearch{margin-top:5px}:is(#planes,#boats) :is(#pTraffic,#bTraffic) button{min-height:31px}}
+:is(#planes,#boats) :is(#pPortrait,#bPortrait).hasPhoto{position:relative;isolation:isolate;display:flex;flex-direction:column;min-height:191px;
+ margin:-14px -16px 0;padding:10px 16px 8px;text-shadow:0 1px 4px #030e19,0 1px 2px #030e19;background:#0b1e2c}
+#planes .hasPhoto .pSignal{margin-top:auto;padding-top:30px}
+#planes .hasPhoto .pCode,#planes .hasPhoto #pCallKind,#planes .hasPhoto #pHex{color:#d0e0ef}
+#planes .hasPhoto + .pBio{border:0;margin-top:0}
+:is(#planes,#boats) :is(#pPhoto,#bPhoto){display:block;align-self:flex-end;color:#d4e1eb;line-height:1.3;font-size:11px;padding-top:5px;
+ max-width:100%;overflow-wrap:anywhere;text-decoration:none}
+:is(#planes,#boats) :is(#pPhoto,#bPhoto):hover,:is(#planes,#boats) :is(#pPhoto,#bPhoto):focus-visible{color:var(--mint);text-decoration:underline}
+:is(#planes,#boats) :is(#pPhoto,#bPhoto) img,:is(#planes,#boats) :is(#pPhoto,#bPhoto):before{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+:is(#planes,#boats) :is(#pPhoto,#bPhoto):before{content:"";z-index:-1;pointer-events:none;background:linear-gradient(180deg,#031522db 0%,#031522a8 32%,#041b3026 52%,#06192c70 68%,#0c1d29fa 100%),linear-gradient(90deg,#06162273,transparent 80%)}
+:is(#planes,#boats) :is(#pPhoto,#bPhoto) svg{width:11px;height:11px;vertical-align:-1px;margin-left:4px}
+:is(#planes,#boats) .hasPhoto :is(#pDeselect,#bDeselect){background:#07172280}
+@media(max-height:680px){:is(#planes,#boats) :is(#pPortrait,#bPortrait).hasPhoto{margin:-9px -12px 0;padding:7px 12px;min-height:164px}}
+</style>
+<dialog id="planes" aria-labelledby="pTitle">
+<div class="pTop"><div class="pLogo"></div><div><div class="pTitle" id="pTitle">Plane mode</div><small id="pSubtitle">ADS-B · 1090 MHz</small></div>
+<select id="pMode" aria-label="Plane mode source" title="Regional traffic via adsb.lol · World view via OpenSky"><option value="local">Local SDR</option><option value="online">Online</option><option value="both">Both sources</option></select>
+<div id="pStatus" role="status"><span class="pDot"></span><span id="pState">Starting receiver</span></div><span id="pClock"></span>
+<button id="pExit" aria-label="Close Plane mode" title="Close Plane mode"><svg viewBox="0 0 24 24"><path d="m5 5 14 14 M19 5 5 19"/></svg></button></div>
+<div class="pMain">
+<div class="pStage">
+<div id="pMap" aria-label="Aircraft map"></div>
+<div class="pTools"><button hidden id="pHome" aria-label="Centre on receiver" title="Centre on receiver"><svg viewBox="0 0 24 24"><path d="M4 11 12 4 20 11V20H4Z"/></svg></button>
+<button id="pFit" title="Fit all aircraft" aria-label="Fit all aircraft"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/><circle cx="12" cy="12" r="3"/></svg></button>
+<button id="pPlus" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+<button id="pMinus" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+</div>
+<div class="pInfo" hidden><div id="pPortrait"><div class="pLine"><strong id="pFlight"></strong><small id="pHex"></small><button id="pDeselect" aria-label="Clear selection"><svg viewBox="0 0 24 24"><path d="m5 5 14 14 M19 5 5 19"/></svg></button></div>
+<div id="pSpoken" hidden><span id="pCallKind"></span><span id="pCallWords"></span></div>
+<div class="pSignal"><div id="pOrigin"></div><div class="pCode">Squawk <b id="pSquawk">—</b></div></div>
+<a id="pPhoto" hidden target="_blank" rel="noopener noreferrer"><span id="pCreditLine"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18L19 5M7 5h12v12"/></svg></a></div><div class="pBio"><img hidden alt="" id="pBrand"><div><b id="pCarrier"></b><small id="pModel"></small></div></div><div id="pRoute"></div><button hidden id="pShow" style="margin-top:6px;padding:4px 9px;font-size:12px;min-height:28px">Show route</button><small id="pDist"></small><div id="pTrip" hidden><progress id="pBar" max="100" value="0"></progress><small id="pProgress"></small></div><div class="pValues"><div><small id="pAltLabel">Altitude</small><b id="pAlt"></b></div><div><small>Ground speed</small><b id="pSpeed"></b></div><div><small>Track</small><b id="pTrack"></b></div><div><small>Vertical rate</small><b id="pRate"></b></div></div>
+<details id="pExpanded"><summary>Flight details</summary><div id="pPorts"></div><div id="pFacts"></div>
+<small id="pArchive" hidden>OpenSky registry · Nov 2024. Registration and build records may have changed.</small>
+<small id="pNotes">Only available fields are shown. Airspace estimates are for reference only.</small>
+<canvas width="540" height="118" id="pChart" hidden></canvas><small id="pHist"></small>
+<a id="pExternal" target="_blank" rel="noreferrer noopener">Schedule &amp; past flights ↗</a><br><a id="pRecent" hidden target="_blank" rel="noreferrer noopener">Aircraft history ↗</a></details>
+<div class="pLine"><button id="pFollow" aria-pressed="false">Follow</button><small id="pAge"></small></div></div>
+<button id="pArea" hidden>Search this area</button>
+<div id="pWait" role="status"></div>
+<div class="pFoot"><div class="pKey"><span style="color:#71f2d1"><i></i>Local SDR</span><span style="color:#b49aff"><i></i>Online</span><span style="color:#ffc477"><i></i>Selected</span><span title="Military flag from aircraft data" style="color:var(--military)"><i></i>M · Military</span><span style="color:#ffc477"><i></i>Flight path</span></div>
+<div class="pCredit">Map · Natural Earth &amp; OurAirports · Types via tar1090-db <a hidden id="pCredit" target="_blank" rel="noopener noreferrer" href="https://www.adsb.lol/docs/open-data/api/">Traffic · adsb.lol (ODbL)</a></div></div>
+</div>
+<div class="pSide">
+<div class="pHead"><div class="pLine"><strong>Aircraft <span id="pCount">0</span></strong><span id="pMapped"></span></div>
+<div id="pTraffic" role="group" aria-label="Show aircraft">
+<button type="button" value="both" aria-pressed="true" title="All aircraft, including unclassified reports">Both</button>
+<button type="button" value="military" aria-pressed="false" title="Only aircraft flagged as military">Military</button>
+<button type="button" value="civilian" aria-pressed="false" title="Only aircraft classified as civilian">Civilian</button>
+</div>
+<div class="pSearch"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M15 15l5 5"/></svg><input id="pQuery" type="search" autocomplete="off" placeholder="Flight or aircraft ID" aria-label="Search flight or aircraft ID"></div></div>
+<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin:0 16px 8px;color:#c6dbe8"><input type="checkbox" id="pSpace" style="width:15px;height:15px;accent-color:var(--mint)">Space out crowded callsigns</label><div class="pCols"><span>Flight / ID</span><span>Alt · ft</span><span title="Ground speed in knots">Speed · kt</span></div>
+<div id="pList"><div id="pEmpty"></div></div>
+<button id="pMore" hidden>More aircraft</button>
+<div class="pAir"><div class="airHeader"><span><strong>Airband</strong> <small id="pNearby"></small><small id="pAirState" role="status">AM · Off</small></span>
+<button id="pListen" aria-pressed="false" aria-describedby="pTip">Listen to ATC</button></div>
+<select id="pBand" aria-label="Nearby airports and airband presets" style="text-overflow:ellipsis"></select>
+<label>Volume<input type="range" aria-label="Airband volume" id="pVolume" min="0" max="100"><output id="pLoud" for="pVolume"></output></label>
+<div><label for="pAirSquelch" title="Move fully left to hear background noise. Raise to silence weak signals.">Squelch</label><input type="range" id="pAirSquelch" min="0" max="20" value="3"><output id="pAirLevel" for="pAirSquelch">3 dB</output></div>
+<label><input type="checkbox" id="pVoice">Highlight callsigns <small>Beta</small></label>
+<select id="pLang" hidden aria-label="Speech recognition language"><option value="en">English</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="es">Español</option></select>
+<button id="pHeard" hidden></button>
+<small id="pTip">Authorised reception only</small></div>
+<div class="pStats"><span id="pMessages"></span><span id="pHz"></span></div>
+</div></div>
+</dialog>

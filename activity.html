@@ -1,17 +1,17 @@
 <style>
-#openActivity {display:grid;place-items:center;min-height:34px;flex:none;width:36px;padding:0;color:var(--action);margin-left:auto;box-shadow:none;border-radius:9px}
-#openActivity + #openTV {margin-left:0}
+#openTV,#openActivity {display:grid;place-items:center;min-height:34px;flex:none;width:36px;padding:0;color:var(--action);margin-left:auto;box-shadow:none;border-radius:9px}
+#openTV + #openActivity {margin-left:0}
 @container(max-width:315px) {
  .radio header:has(#openActivity)::before {display:none}
- .radio header #openActivity {margin-left:0}
- .radio header #openTV {margin-right:auto}
+ .radio header #openTV {margin-left:0}
+ .radio header #openActivity {margin-right:auto}
 }
 #activity {padding:0;width:min(760px,96vw);max-width:96vw;max-height:94dvh;overflow:hidden;container-type:inline-size}
 #activity[open] {display:flex;flex-direction:column}
 #activity::backdrop,#eraseClip::backdrop {background:#050f18aa;backdrop-filter:blur(3px)}
 #activity, #eraseClip {font-variant-numeric:tabular-nums}
 #activity :is(button,a),#eraseClip button {box-shadow:none}
-#activity svg,#openActivity svg {width:21px;height:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.85;flex:none}
+#activity svg,#openTV svg,#openActivity svg {width:21px;height:21px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.85;flex:none}
 #activity .actTop {display:flex;align-items:center;gap:9px;padding:14px 20px;border-bottom:1px solid var(--edge)}
 #activity .actTop h2 {margin-right:auto;letter-spacing:-.55px}
 #activity .actTop>svg {color:var(--action);width:25px;height:25px}
