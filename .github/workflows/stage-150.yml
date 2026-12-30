@@ -1,0 +1,146 @@
+name: Package Easy SDR v1.5.0
+on:
+  push:
+    branches: ['build/v1.5.0-e75853a']
+permissions:
+  contents: read
+  actions: read
+env:
+  TARGET: e75853a676264b072b6462c94904d51883aa34a4
+  SCANNER_ONLINE_GUIDE: '0'
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TARGET }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate unchanged native runtimes against v1.4.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          mkdir -p dist native
+          cd native
+          for file in Easy-SDR-Windows-x64.zip Easy-SDR-macOS.zip Easy-SDR-Linux-x64.tar.gz; do
+            curl -fLsS --retry 4 -o "$file" "https://github.com/AshCooperUK/easy-sdr/releases/download/v1.4.0/$file"
+          done
+          sha256sum -c <<'SUMS'
+          de4dac1febd63a2ab6545e0a1c8b77b67ad4e5bd876dd7dac60cc13845368101  Easy-SDR-Windows-x64.zip
+          e02de75f8a736a2360f18d95f3727f03fda63a5bcf2a5266c2341a0973165ea0  Easy-SDR-macOS.zip
+          af44ab35c1f82626e1fa07f7a0dc7406ee594e25ee3a5dc7a4baaf9524a70bbe  Easy-SDR-Linux-x64.tar.gz
+          SUMS
+          unzip -q Easy-SDR-Windows-x64.zip '.runtime/*' -d ..
+          unzip -q Easy-SDR-macOS.zip 'mac-radio/*' -d ../dist
+          tar -xzf Easy-SDR-Linux-x64.tar.gz Easy-SDR/.runtime Easy-SDR/dab-worker Easy-SDR/datv-worker
+      - name: Package from the checked commit and verify archive contents
+        run: |
+          python package_release.py
+          cd dist
+          unzip -q Easy-SDR-Docker.zip -d ../native/Easy-SDR
+          install -m 755 ../start-linux.sh ../native/Easy-SDR/
+          tar --owner=0 --group=0 -czf Easy-SDR-Linux-x64.tar.gz -C ../native Easy-SDR
+          python - <<'PY'
+          import zipfile,tarfile,glob
+          from pathlib import Path
+          for a in sorted(glob.glob('Easy-SDR-*')):
+              if a.endswith('.zip'):
+                  z=zipfile.ZipFile(a)
+                  names=z.namelist()
+                  read=z.read
+              else:
+                  z=tarfile.open(a)
+                  names=[n.removeprefix('Easy-SDR/') for n in z.getnames()]
+                  read=lambda n:z.extractfile('Easy-SDR/'+n).read()
+              assert len(names)==len(set(names)),a
+              for n in ['scanner.py','spectrum.py','spectrum.js','spectrum.html','freeview-regions.json','freeview.py','iptv.py','remote_player.html','web_account.py','radio_display.py','live.js','presets.html','tuners.py','receiver.py']:
+                  assert read(n).replace(b'\r\n',b'\n')==(Path('..')/n).read_bytes().replace(b'\r\n',b'\n'),(a,n)
+              assert not any('.scanner-data' in n or n.endswith(('.bscp','.mp3','admin-token','remote-links.json','home-tv.json')) for n in names)
+              if a.endswith('macOS.zip') or a.endswith('Docker.zip'):
+                  assert all('mac-radio/'+cpu+'/AIS-catcher' in names for cpu in ['aarch64','x86_64'])
+              print(a, len(names), 'verified files')
+              z.close()
+          PY
+          sha256sum Easy-SDR-* > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Start the extracted Linux x64 package
+        run: |
+          mkdir native-test
+          tar -xzf dist/Easy-SDR-Linux-x64.tar.gz -C native-test
+          cd native-test/Easy-SDR
+          ./start-linux.sh > /tmp/startup.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true; tail -25 /tmp/startup.log' EXIT
+          for i in {1..45}; do
+            kill -0 "$pid"
+            if curl -fs http://127.0.0.1:8080/ready | grep -q 'Easy SDR'; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/ready | grep 'Easy SDR'
+          curl -fsS http://127.0.0.1:8080/ | grep -F '/spectrum.js' >/dev/null
+          curl -fsS http://127.0.0.1:8080/spectrum.js -o /tmp/spectrum.js
+          cmp spectrum.js /tmp/spectrum.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: easy-sdr-release
+          path: |
+            dist/Easy-SDR-*
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+  windows-package:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: easy-sdr-release
+      - name: Start the extracted Windows x64 package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          tar -xf Easy-SDR-Windows-x64.zip
+          if ($LASTEXITCODE) {throw 'Could not extract Windows package'}
+          & .\.runtime\python.exe launch.py --no-open
+          if ($LASTEXITCODE) {throw 'Windows startup failed'}
+          try {
+            $base='http://127.0.0.1:8080'
+            if ((Invoke-RestMethod "$base/ready").Trim() -notlike 'Easy SDR*') {throw 'Readiness check failed'}
+            if ((Invoke-WebRequest "$base/").Content -notmatch '/spectrum.js') {throw 'Analyser missing'}
+            if ((Invoke-WebRequest "$base/spectrum.js").RawContentLength -lt 1000) {throw 'Analyser missing'}
+          } finally { & .\.runtime\python.exe launch.py --stop }
+  stage:
+    runs-on: ubuntu-24.04
+    needs: windows-package
+    timeout-minutes: 24
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: easy-sdr-release
+      - name: Require main checks to pass before staging a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -eu
+          sha256sum -c SHA256SUMS.txt
+          for i in {1..80}; do
+            run=$(gh api "repos/$GH_REPO/actions/runs/52804982276")
+            test "$(jq -r .head_sha <<<"$run")" = "$TARGET"
+            if [ "$(jq -r .status <<<"$run")" = completed ]; then break; fi
+            sleep 12
+          done
+          test "$(jq -r .conclusion <<<"$run")" = success
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$TARGET"
+          gh release create v1.5.0 --draft --target "$TARGET" --title "Easy SDR v1.5.0" --notes "Verified builds for Windows, Linux, macOS and Docker." Easy-SDR-* SHA256SUMS.txt
