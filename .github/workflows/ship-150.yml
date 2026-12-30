@@ -1,0 +1,95 @@
+name: Verify and publish Easy SDR v1.5.0
+on:
+  push:
+    branches: ['build/publish-v1.5.0-e75853a']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 64
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      TARGET: e75853a676264b072b6462c94904d51883aa34a4
+      BUILD: 937bd8109c04efcc5d104c87fbee4c55c44ca43e
+    steps:
+      - name: Verify the two pinned workflows and publish only matching downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          api() { gh api "repos/$GH_REPO/$1"; }
+          check_run() {
+            local run
+            run=$(api "actions/runs/$1")
+            jq -e --arg sha "$2" --arg branch "$3" '.head_sha==$sha and .head_branch==$branch' <<< "$run" >/dev/null
+            echo "Run $1 on $3 $(jq -r .status <<< "$run")"
+            if [ "$(jq -r .status <<< "$run")" != completed ]; then ready=0; return; fi
+            jq -e '.conclusion=="success"' <<< "$run" >/dev/null
+          }
+          for i in {1..120}; do
+            ready=1
+            check_run 52804982276 "$TARGET" main
+            check_run 52805277934 "$BUILD" 'build/v1.5.0-e75853a'
+            if [ "$ready" = 1 ]; then break; fi
+            sleep 30
+          done
+          test "$ready" = 1
+          api actions/runs/52804982276/jobs | jq -e '
+            ([.jobs[] | select(.conclusion=="success") | .name] | sort) ==
+            (["desktop (macos-15)","desktop (macos-15-intel)","desktop (windows-2025)","docker (ubuntu-24.04)","docker (ubuntu-24.04-arm)"] | sort)'
+          api actions/runs/52805277934/jobs | jq -e '
+            ([.jobs[] | select(.conclusion=="success") | .name] | sort) == ["build","stage","windows-package"]'
+          api releases | jq -e '[.[] | select(.tag_name=="v1.5.0")] | select(length==1) | .[0]' >release.json
+          jq -e --arg sha "$TARGET" '.draft and .target_commitish==$sha and (.assets|length==5)' release.json
+          gh api -H 'Accept: application/octet-stream' "$(jq -r '.assets[] | select(.name=="SHA256SUMS.txt") | .url' release.json)" >SHA256SUMS.txt
+          python3 - <<'PY'
+          import hashlib,json,pathlib,re
+          items=json.load(open('release.json'))['assets']
+          names={'Easy-SDR-Docker.zip','Easy-SDR-Windows-x64.zip','Easy-SDR-macOS.zip','Easy-SDR-Linux-x64.tar.gz'}
+          sums=pathlib.Path('SHA256SUMS.txt').read_bytes()
+          digests={'SHA256SUMS.txt':hashlib.sha256(sums).hexdigest()}
+          for line in sums.decode().splitlines():
+              digest,name=line.split()
+              assert name in names and name not in digests and re.fullmatch('[0-9a-f]{64}',digest)
+              digests[name]=digest
+          assert set(digests)==names|{'SHA256SUMS.txt'}=={item['name'] for item in items}
+          for item in items:
+              assert item['state']=='uploaded'
+              assert item['digest']=='sha256:'+digests[item['name']]
+              if item['name'] in names: assert item['size']>100000000
+              print(item['name'],item['size'],item['digest'])
+          PY
+          cat >notes.md <<'NOTES'
+          ## What's new
+          
+          * **Signal analyser** — Inspect the spectrum and waterfall, measure peaks, export CSV data and review VNA files. Choose a receiver at the top of the analyser. Taking over a busy receiver can interrupt a stream.
+          * **Receiver dashboard** — Give dongles names and notes, choose which services each can handle, see connected clients and stop a session. A shared media server may appear as the client.
+          * **Freeview** — Set a UK receiver postcode in Advanced settings to help with regional channel numbers and guide matching. Open TV even when the radio is off.
+          * **Remote playback** — On a managed HTTPS installation, copy a browser or VLC link for an individual channel. Anyone with a link can play it until you refresh the remote tokens. Keep these links private.
+          * **Radio streaming** — On Linux, macOS and Docker the station picture now includes a signal meter and live waterfall. The meter reads dBFS relative to the receiver's full scale. Saved-channel markers stay off the stream. Native Windows keeps the static station picture.
+          
+          ## Choose a download
+          
+          | Platform | How to start |
+          | --- | --- |
+          | [Windows x64](https://github.com/AshCooperUK/easy-sdr/releases/download/v1.5.0/Easy-SDR-Windows-x64.zip) | Extract the ZIP and open **Start Scanner.cmd**. For Docker Desktop on Windows use **Start Docker.cmd**. |
+          | [Linux x64](https://github.com/AshCooperUK/easy-sdr/releases/download/v1.5.0/Easy-SDR-Linux-x64.tar.gz) | On a recent glibc distribution, extract the archive, open the Easy-SDR directory and run `./start-linux.sh`. |
+          | [Mac · Apple silicon and Intel](https://github.com/AshCooperUK/easy-sdr/releases/download/v1.5.0/Easy-SDR-macOS.zip) | Extract the ZIP and run `sh "Start Mac.command"`. The first launch downloads dependencies. Building DAB and amateur TV requires Xcode Command Line Tools. |
+          | [Docker · Linux x64 and ARM64, or Mac with host helper](https://github.com/AshCooperUK/easy-sdr/releases/download/v1.5.0/Easy-SDR-Docker.zip) | Extract the ZIP and run `sh "Start Scanner.command"` with Docker, Compose and curl installed. The first build needs internet access. |
+          
+          Open [Easy SDR](http://127.0.0.1:8080/) on the host. GitHub’s automatic source archives omit the packaged helpers.
+          
+          **Upgrading** — Back up your existing `.scanner-data` folder or Docker data mount first. Keep that data, your Compose settings and USB mappings when replacing the app. Refresh open browser tabs after starting the new version.
+          
+          [Setup and credits](https://github.com/AshCooperUK/easy-sdr/blob/v1.5.0/README.md) · [Changes since v1.4.0](https://github.com/AshCooperUK/easy-sdr/compare/v1.4.0...v1.5.0) · [SHA-256 checksums](https://github.com/AshCooperUK/easy-sdr/releases/download/v1.5.0/SHA256SUMS.txt)
+          NOTES
+          test "$(api commits/main | jq -r .sha)" = "$TARGET"
+          if tag=$(gh api "repos/$GH_REPO/git/ref/tags/v1.5.0" 2>/dev/null); then
+            test "$(jq -r .object.sha <<<"$tag")" = "$TARGET"
+          fi
+          jq -n --rawfile body notes.md --arg sha "$TARGET" '{name:"Easy SDR v1.5.0",body:$body,target_commitish:$sha,draft:false,prerelease:false,make_latest:"true"}' >publish.json
+          gh api --method PATCH "repos/$GH_REPO/releases/$(jq -r .id release.json)" --input publish.json --jq .html_url
+          test "$(api commits/v1.5.0 | jq -r .sha)" = "$TARGET"
+          api releases/tags/v1.5.0 | jq -e '(.draft==false) and (.assets|length==5)'
