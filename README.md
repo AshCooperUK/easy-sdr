@@ -1,5 +1,7 @@
 # Easy SDR Scanner · Touch
 
+[Explore Easy SDR in 38 screenshots](docs/screenshots/README.md) · [Radio and waterfall](docs/screenshots/README.md#radio-and-waterfall) · [TV](docs/screenshots/README.md#television) · [Maps](docs/screenshots/README.md#aircraft-and-vessels) · [Signal analyser](docs/screenshots/README.md#signal-analyser)
+
 ## [Download Easy SDR](https://github.com/AshCooperUK/easy-sdr/releases/latest)
 
 Extract one release package to a writable folder. Choose the named download under **Assets**. GitHub's automatic source archives omit the bundled runtimes.
@@ -12,6 +14,10 @@ Extract one release package to a writable folder. Choose the named download unde
 | **Easy-SDR-Docker.zip** | With Docker, Compose and curl installed on Linux or macOS, run `sh "Start Scanner.command"` in the extracted folder. The first build needs internet access. Linux supports direct USB. macOS uses a host helper. |
 
 Open [Easy SDR](http://127.0.0.1:8080/) on that computer. [Connection test](http://127.0.0.1:8080/check) includes a demo if no dongle is connected. Fresh installs include 18 radio groups and 500 presets. Updates keep your saved library and quick favourites. The ATC group and some FM and DAB stations are regional examples from East Anglia. Use **Find local** to add stations in your area. To copy your own, use Export JSON and Import file.
+
+[![Easy SDR radio with signal strength, channel wheel and waterfall](docs/screenshots/waterfall.jpg)](docs/screenshots/README.md)
+
+[Open the screenshot tour](docs/screenshots/README.md) for the radio, recordings, Freeview, maps, diagnostics, streaming and a preview of viewer accounts. Screenshots use sample data.
 
 ## Latest changes on main
 
