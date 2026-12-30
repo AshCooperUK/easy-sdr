@@ -107,7 +107,7 @@ class Handler(socketserver.StreamRequestHandler):
 
     def pump(self):
         try:
-            self.server.hub.play(self.item,self.packets.write,self.disconnected.is_set,service="rtsp")
+            self.server.hub.play(self.item,self.packets.write,self.disconnected.is_set,service="rtsp",client_ip=self.client_address[0])
         except OSError:
             pass
         finally:

@@ -14,6 +14,7 @@ import queue
 import re
 import secrets
 import select
+import secrets
 import socket
 import subprocess
 import tempfile
@@ -27,6 +28,7 @@ import channel_icons
 import freeview
 import programme
 import radio_guide
+import radio_display
 import rtsp
 import tuners
 from preset_store import validate_groups
@@ -305,7 +307,8 @@ def source(item, data, stop, publish, report):
         def audio(message):
             publish(pcm(message[1]))
             return not stop.is_set()
-        capture(audio,lambda:False,lambda:None if stop.is_set() else plan,device_index=item.get("_tuner",0))
+        capture(audio,lambda:False,lambda:None if stop.is_set() else plan,device_index=item.get("_tuner",0),
+                rf_observer=getattr(item.get('_history'),'observe',None))
 
 
 class Feed:
@@ -314,8 +317,10 @@ class Feed:
         self.index = index
         self.key = key
         self.stop = threading.Event()
+        self.preempted = self.released = False
         self.pipes = set()
         self.strength = None
+        self.history = None if key[0]=='TV' else radio_display.History(key[0],key[1])
 
     def publish(self,block):
         for pipe in self.pipes:
@@ -333,11 +338,40 @@ class Hub:
         self.lock = threading.Condition()
         self.viewers = {}
         self.feeds = {}
+        self.priority = set()
+        self.scan_stops = {}
+        self.scan_kinds = {}
+        self.leases = {}
         self.scans = set()
         self.closed = False
         self.browser_pipes = set()
         self.assignments = assignments or tuners.Assignments(data)
         self.assignments.detect(count())
+
+    def client_labels(self,i,radio,feed):
+        # The peer of a relay is the server. Never infer the downstream viewer.
+        def describe(service,ip):
+            try:
+                addr = ipaddress.ip_address(ip)
+            except (ValueError,TypeError):
+                return service
+            return service+' · '+('This server' if addr.is_loopback else str(addr))
+        if feed:
+            apps = {'web':'Browser','rtsp':'RTSP','iptv':'IPTV'}
+            labels = [describe('Remote HTTPS' if getattr(pipe,'remote_https',False) else
+                               'Emby server' if getattr(pipe,'emby',False) else apps.get(pipe.service,'Stream'),
+                               getattr(pipe,'client_ip','')) for pipe in feed.pipes]
+        elif i in self.scan_stops:
+            labels = [describe('Browser',getattr(self.scan_stops[i],'client_ip',''))]
+        elif radio.tv_active:
+            peers = getattr(getattr(radio,'cancel_use',None),'clients',())
+            labels = [describe('Browser',ip) for ip in peers] if isinstance(peers,tuple) else []
+        elif getattr(radio,'guide_active',False) is True:
+            labels = ['Server · Automatic guide update']
+        else:
+            labels = [describe('Recording started by' if tab is radio.recording_tab else 'Browser',
+                               getattr(tab,'client_ip','')) for tab in tuple(radio.tabs)]
+        return [label+(f' ×{n}' if n>1 else '') for label,n in sorted(Counter(labels).items())]
 
     def settings(self,changes=None):
         with self.lock:
@@ -346,6 +380,9 @@ class Hub:
                 self.assignments.save(changes)
                 self.lock.notify_all()
             rows = []
+            for index in list(self.leases):
+                if index>=len(self.assignments.devices):
+                    self.leases.pop(index,None)
             for i,device in enumerate(self.assignments.devices):
                 radio = self.device(i)
                 feed = self.feeds.get(i)
@@ -356,6 +393,10 @@ class Hub:
                 if feed:
                     hz = [feed.key[1]]
                     services = {p.service for p in feed.pipes}
+                elif radio.tv_active=='spectrum':
+                    activity='Spectrum analyser'
+                    hz=[radio.spectrum_hz] if getattr(radio,'spectrum_hz',None) else []
+                    services.add('web')
                 elif radio.tv_active=='boat':
                     activity='Boat mode'
                     hz=[161975000,162025000]
@@ -365,6 +406,8 @@ class Hub:
                     hz=[1090000000]
                     services.add('web')
                 elif i in self.scans:
+                    if self.scan_kinds.get(i)=='datv':
+                        activity = 'Amateur TV'
                     services.add('web')
                     if getattr(radio,'scan_hz',None):
                         hz = [radio.scan_hz]
@@ -387,9 +430,101 @@ class Hub:
                                      if getattr(t,'selected_hz',0) in hz),None)
                     if selected:
                         hz = [selected] + [v for v in hz if v!=selected]
-                rows.append(dict(device,role=self.assignments.role(i),activity=activity,
+                names = sorted({self.viewers[p] for p in feed.pipes if p in self.viewers}) if feed else []
+                clients = self.client_labels(i,radio,feed)
+                token = self.lease(i,device,radio,feed,clients)
+                rows.append(dict(device,session=token,channels=names,clients=clients,
+                                 emby=bool(feed and any(getattr(p,'emby',False) for p in feed.pipes)),**self.assignments.labels.get(device['id'],{}),
+                                 role=self.assignments.role(i),activity=activity,
                                  frequencies=hz,services=sorted(services)))
             return dict(receivers=rows)
+
+    def lease(self,i,device,radio,feed,clients):
+        # Only the exact activity shown to the operator may be stopped.
+        if feed and feed.stop.is_set():
+            return None
+        if feed:
+            job = ('feed',feed,frozenset(feed.pipes))
+        elif i in self.scan_stops:
+            job = ('scan',self.scan_stops[i])
+        elif radio.tv_active:
+            job = ('exclusive',radio.tv_active,getattr(radio,'cancel_use',None))
+        elif getattr(radio,'guide_active',False) is True:
+            job = ('guide',radio.cancel_guide)
+        elif radio.tabs:
+            job = ('radio',frozenset(radio.tabs))
+        else:
+            self.leases.pop(i,None)
+            return None
+        signature = (device['spectrumKey'],job,tuple(clients))
+        if self.leases.get(i,(None,))[0]!=signature:
+            self.leases[i] = signature,secrets.token_hex(16)
+        return self.leases[i][1]
+
+    def release_session(self,device_id,token):
+        with self.lock:
+            rows = self.settings()['receivers']
+            for i,row in enumerate(rows):
+                if row['id']!=device_id or not token or row['session']!=token:
+                    continue
+                job = self.leases.pop(i)[0][1]
+                radio = self.device(i)
+                if job[0]=='feed':
+                    feed = job[1]
+                    feed.released = True
+                    feed.preempted = False
+                    feed.stop.set()
+                elif job[0]=='scan':
+                    job[1].released = True
+                    job[1].set()
+                elif job[0]=='exclusive':
+                    if not job[2]:
+                        break
+                    job[2].set()
+                elif job[0]=='guide':
+                    job[1].set()
+                else:
+                    if radio.recording_tab in job[1]:
+                        radio.remote.stop()
+                    with radio.lock:
+                        for tab in job[1]:
+                            if tab in radio.tabs:
+                                tab.released = True
+                                with contextlib.suppress(queue.Full):
+                                    tab.put_nowait('released')
+                        radio.lock.notify_all()
+                self.lock.notify_all()
+                return dict(stopping=True)
+            return dict(error='Receiver activity changed. Check the dashboard and try again.')
+
+    def busy_rows(self):
+        # Only display names and activity may leave the settings dashboard.
+        roles = dict(tv='TV only',radio='Radio only',guide='TV guide',record='Recording',
+                     spectrum='Signal analyser',plane='Aircraft',boat='Boats',web='Easy SDR',
+                     freeview='Freeview',datv='Amateur TV',iptv='HTTP & Xtream',rtsp='RTSP',
+                     disabled='Disabled',both='Automatic')
+        services = dict(iptv='IPTV',rtsp='RTSP',web='Easy SDR',record='Recorder')
+        out = []
+        for i,r in enumerate(self.settings()['receivers'],1):
+            name = 'SDR '+str(i)+' · '+(r.get('alias') or r['name'])
+            activity = r['activity']
+            if activity=='Idle':
+                detail = ('Idle · Automatic' if r['role']=='both' else 'Disabled' if r['role']=='disabled'
+                          else 'Reserved · '+roles.get(r['role'],'Other use'))
+            else:
+                parts = [activity]
+                apps = ['Emby' if s=='iptv' and r['emby'] else services[s]
+                        for s in r['services'] if s in services]
+                if apps:
+                    parts.append(' / '.join(apps))
+                channels = r['channels']
+                if channels:
+                    parts.append(channels[0]+(f' +{len(channels)-1}' if len(channels)>1 else ''))
+                if r['frequencies']:
+                    parts.append(f"{r['frequencies'][0]/1e6:.6f}".rstrip('0').rstrip('.')+' MHz')
+                detail = ' · '.join(parts)
+            out.append((name,detail))
+        return tuple(out)
 
     def radio_device(self,record=False):
         """A probe or server recording may follow an existing radio panel."""
@@ -397,7 +532,7 @@ class Hub:
             self.assignments.detect(self.count())
             service = 'record' if record else 'web'
             options = [i for i in self.assignments.candidates('radio',service=service)
-                       if i not in self.scans and i not in self.feeds and not self.device(i).tv_active]
+                       if i not in self.priority and i not in self.scans and i not in self.feeds and not self.device(i).tv_active]
             if record:
                 # Continue the panel's existing capture when the browser closes.
                 options.sort(key=lambda i:(self.assignments.role(i)!='record',not self.device(i).tabs))
@@ -408,7 +543,7 @@ class Hub:
             self.assignments.detect(self.count())
             for i in self.assignments.candidates('tv',service='guide'):
                 radio = self.device(i)
-                if i not in self.scans and i not in self.feeds and not radio.tabs and not radio.tv_active:
+                if i not in self.priority and i not in self.scans and i not in self.feeds and not radio.tabs and not radio.tv_active:
                     return radio
 
     def device(self,index):
@@ -423,24 +558,30 @@ class Hub:
     def panel(self,socket):
         """Reserve an independent radio before the browser's first tune arrives."""
         tab = queue.Queue(maxsize=5)
+        tab.client_ip = getattr(socket,'client_ip','')
         with self.lock:
             total = self.count()
             self.assignments.detect(total)
-            for index in self.assignments.candidates('radio',service='web'):
+            eligible = list(self.assignments.candidates('radio',service='web'))
+            for index in eligible:
                 radio = self.device(index)
-                if index in self.feeds or index in self.scans or radio.tv_active or radio.tabs:
+                if index in self.priority or index in self.feeds or index in self.scans or radio.tv_active or radio.tabs:
                     continue
                 break
             else:
-                # A single receiver retains the original tab sharing and pause behaviour.
-                radio = self.radio if total==1 and self.assignments.role(0) in ('web','radio','both') else None
+                # A disabled or dedicated dongle is not a spare radio. Wait on the
+                # one eligible device so an existing stream can release it normally.
+                radio = self.device(eligible[0]) if len(eligible)==1 else None
             if radio:
                 with radio.lock:
                     radio.tabs[tab] = None
+                    if radio.tv_active:
+                        tab.put_nowait(str(radio.tv_active)+':pause')
                     radio.lock.notify_all()
         if radio is None:
-            reason = ('No free radio receiver. Check SDR assignments in Advanced settings.'
-                      if total else 'No RTL-SDR found. Plug it in and check the driver.')
+            reason = ('All radio receivers are busy. Retrying automatically.' if eligible else
+                      'No SDR assigned to radio. Check Advanced settings.' if total else
+                      'No RTL-SDR found. Plug it in and check the driver.')
             socket.close(1013,reason)
             return
         try:
@@ -457,11 +598,14 @@ class Hub:
         # Leave the first device available to the panel, recorder and guide
         # whenever possible. Keep the original pause/resume on single SDRs.
         self.assignments.detect(total)
-        for i in self.assignments.candidates(kind,reverse=True,service=service):
-            if i in self.feeds or i in self.scans:
+        # Count receivers that can actually serve this request. A TV-only
+        # dongle cannot act as a second radio (and vice versa).
+        eligible = list(self.assignments.candidates(kind,reverse=True,service=service))
+        for i in eligible:
+            if i in self.priority or i in self.feeds or i in self.scans:
                 continue
             radio = self.device(i)
-            if not radio.tv_active and (not radio.tabs or (total==1 and radio.recording_tab is None)):
+            if not radio.tv_active and (not radio.tabs or (len(eligible)==1 and radio.recording_tab is None)):
                 return i
         return None
 
@@ -470,7 +614,7 @@ class Hub:
         self.assignments.detect(total)
         for feed in self.feeds.values():
             if (feed.key==key and not feed.stop.is_set() and feed.index<total
-                    and self.assignments.role(feed.index) in (kind,'both',service)):
+                    and feed.index in self.assignments.candidates(kind,service=service)):
                 return feed
         # Wait for a closing feed rather than opening the same signal twice.
         if any(feed.key==key and feed.stop.is_set() for feed in self.feeds.values()):
@@ -485,7 +629,7 @@ class Hub:
         try:
             with self.device(feed.index).exclusive(owner):
                 if not feed.stop.is_set():
-                    source(dict(item,_tuner=feed.index),self.data,feed.stop,publish,
+                    source(dict(item,_tuner=feed.index,_history=feed.history),self.data,feed.stop,publish,
                            lambda n:setattr(feed,'strength',n))
         except Exception as exc:
             logging.warning('Home TV receiver %s: %s',feed.index,exc)
@@ -496,10 +640,11 @@ class Hub:
                     self.viewers.pop(pipe,None)
                     self.browser_pipes.discard(pipe)
                 del self.feeds[feed.index]
+                self.leases.pop(feed.index,None)
                 self.lock.notify_all()
 
     @contextlib.contextmanager
-    def subscribe(self,item,browser=False,timeout=2.5,cancelled=lambda:False,service='iptv'):
+    def subscribe(self,item,browser=False,timeout=2.5,cancelled=lambda:False,service='iptv',client_ip=''):
         if browser:
             service = 'web'
         key = tune_key(item)
@@ -510,10 +655,13 @@ class Hub:
                 raise Busy()
             self.viewers[pipe] = item['name']
             pipe.service = service
+            pipe.client_ip = client_ip
+            pipe.remote_https = bool(item.get('remote_https'))
+            pipe.emby = bool(item.get('emby_tv') or item.get('emby_radio'))
             feed.pipes.add(pipe)
             if browser:
                 self.browser_pipes.add(pipe)
-                pipe.feed = feed
+            pipe.feed = feed
             if feed.index not in self.feeds:
                 self.feeds[feed.index] = feed
                 threading.Thread(target=self.run,args=(feed,item,'tv' if browser else 'iptv'),
@@ -525,59 +673,76 @@ class Hub:
                 self.browser_pipes.discard(pipe)
                 self.viewers.pop(pipe,None)
                 feed.pipes.discard(pipe)
+                if self.feeds.get(feed.index) is feed:
+                    self.leases.pop(feed.index,None)
                 if not feed.pipes:
                     feed.stop.set()
                 self.lock.notify_all()
 
-    def play(self,item,write,disconnected=lambda:False,service='iptv'):
+    def play(self,item,write,disconnected=lambda:False,service='iptv',client_ip=''):
         """Wait on the original network connection. Only capacity failures get a notice."""
         def stopped():
             return self.closed or disconnected()
-        with contextlib.ExitStack() as stack:
-            offset = 0
-            try:
-                pipe = stack.enter_context(self.subscribe(item,cancelled=disconnected,service=service))
-            except Busy:
-                if stopped():
-                    return
-                def retry():
+        offset = 0
+        interrupted = False
+        while not stopped():
+            # Drop the previous subscription before reserving a replacement.
+            # Keep the HTTP response / RTSP session open across takeovers.
+            with contextlib.ExitStack() as stack:
+                def acquire(**options):
                     try:
-                        return stack.enter_context(self.subscribe(item,timeout=0,cancelled=disconnected,service=service))
+                        return stack.enter_context(self.subscribe(item,
+                            cancelled=disconnected,service=service,client_ip=client_ip,**options))
                     except Busy:
                         return None
-                pipe,offset = wait_for_tuner(item,write,retry,stopped)
-            if pipe is not None and not stopped():
-                stream(pipe,item,write,stopped,offset)
+                pipe = acquire(timeout=0) if interrupted else acquire()
+                if pipe is None and not stopped():
+                    pipe,offset = wait_for_tuner(item,write,lambda:acquire(timeout=0),stopped,offset,self.busy_rows)
+                if pipe is None or stopped():
+                    return
+                offset = stream(pipe,item,write,stopped,offset)
+                if not pipe.feed.preempted:
+                    return
+                interrupted = True
 
     @contextlib.contextmanager
     def browser(self,item,stop,report):
         try:
-            with self.subscribe(dict(item,mode='TV'),browser=True) as pipe:
+            with self.subscribe(dict(item,mode='TV'),browser=True,timeout=.65,cancelled=stop.is_set,
+                                client_ip=getattr(stop,'client_ip','')) as pipe:
                 def blocks():
-                    reported = False
+                    reported = None
                     while not stop.is_set():
                         try:
                             block = pipe.get(timeout=.25)
                         except queue.Empty:
                             continue
                         if block is None:
+                            if pipe.feed.released:
+                                raise freeview.ReceiverStopped()
+                            if pipe.feed.preempted:
+                                raise freeview.ReceiverBusy()
                             raise RuntimeError('Freeview signal lost.')
-                        if not reported and pipe.feed.strength is not None:
-                            report(pipe.feed.strength)
-                            reported = True
+                        reading = pipe.feed.strength
+                        if reading is not None and reading is not reported:
+                            reported = reading
+                            report(reading)
                         yield block
                 yield blocks()
         except Busy:
-            raise RuntimeError('All receivers are in use.')
+            raise freeview.ReceiverBusy('All receivers are in use.')
 
     @contextlib.contextmanager
-    def exclusive(self):
+    def exclusive(self,stop=None,kind='tv'):
         with self.lock:
-            self.lock.wait_for(lambda:self.closed or self.available(self.count()) is not None,timeout=1.5)
-            index = self.available(self.count())
+            self.lock.wait_for(lambda:self.closed or self.available(self.count(),kind) is not None,timeout=1.5)
+            index = self.available(self.count(),kind)
             if self.closed or index is None:
                 raise RuntimeError('All receivers are in use.')
             self.scans.add(index)
+            self.scan_kinds[index] = kind
+            if stop is not None:
+                self.scan_stops[index]=stop
         try:
             with self.device(index).exclusive('tv'):
                 yield index
@@ -586,7 +751,9 @@ class Hub:
         finally:
             with self.lock:
                 self.device(index).scan_hz = None
+                self.scan_stops.pop(index,None)
                 self.scans.discard(index)
+                self.scan_kinds.pop(index,None)
                 self.lock.notify_all()
 
     def close(self):
@@ -623,7 +790,7 @@ def station_picture(item):
         yield path
 
 
-def command(item,picture=None):
+def command(item,picture=None,video_fd=None):
     exe = freeview.ffmpeg()
     if item['mode']=='TV':
         # Keep the browser's H.264/AAC settings, but use live transport packets.
@@ -649,7 +816,19 @@ def command(item,picture=None):
         args = [exe,'-nostdin','-loglevel','error','-protocol_whitelist','pipe',
                 '-f','s16le','-ar','25000','-ac','1','-probesize','4096',
                 '-analyzeduration','0','-i','pipe:0']
-        if picture:
+        if video_fd is not None:
+            # Preserve the advertised codec, stream order and 25 fps keyframe
+            # cadence used by Emby and VLC. Only the RF display needs 10 fps.
+            video = '1:v:0'
+            tracks = (video,'0:a:0') if item.get('emby_radio') else ('0:a:0',video)
+            args += ['-protocol_whitelist','pipe','-f','rawvideo','-pixel_format','rgb24',
+                     '-video_size','960x540','-framerate',str(radio_display.FPS),
+                     '-probesize','32','-analyzeduration','0','-i',f'pipe:{video_fd}',
+                     '-map',tracks[0],'-map',tracks[1],'-filter_threads','1',
+                     '-vf','format=yuv420p,fps=25','-c:v','libx264','-preset','veryfast',
+                     '-crf','18','-tune','zerolatency','-profile:v','baseline','-threads:v','1',
+                     '-g','25','-sc_threshold','0','-shortest']
+        elif picture:
             # Composite one frame, then repeat that frame in memory. Stop with
             # the live audio and insert a keyframe each second for late joiners.
             # Emby probes a run of frames on every attempt, including software
@@ -684,16 +863,105 @@ def notice_command(item):
             '-flush_packets','1','-f','mpegts','pipe:1']
 
 
-def wait_for_tuner(item,write,retry,stopped):
+def browser_mux(args):
+    # Same encoders and receiver as the transport stream. Start each handover
+    # with fresh MP4 decoder configuration for the new picture and audio.
+    return args[:args.index('-muxdelay')]+[
+        '-movflags','empty_moov+default_base_moof+frag_keyframe',
+        '-frag_duration','250000','-flush_packets','1','-f','mp4','pipe:1']
+
+
+def media_chunk(out,mp4):
+    if not mp4:
+        return out.read1(65536)
+    # Never switch sources in the middle of an MP4 box. These are small
+    # non-extended boxes from our own fragmented FFmpeg output.
+    header = out.read(8)
+    size = int.from_bytes(header[:4],'big')
+    if len(header)!=8 or not 8<=size<=8388608:
+        return b''
+    body = out.read(size-8)
+    return header+body if len(body)==size-8 else b''
+
+
+def continue_mux(args,offset):
+    if offset:
+        # A fresh muxer restarts the counters on the same stream IDs.
+        args[-1:-1] = ['-output_ts_offset',str(offset),'-mpegts_flags','+initial_discontinuity']
+    return args
+
+
+def packet_pts(data,pos,video_only=False):
+    """Read a presentation timestamp at a TS payload start, in 90 kHz ticks."""
+    if not data[pos+1]&0x40 or not data[pos+3]&0x10:
+        return None
+    start = pos+4+(1+data[pos+4] if data[pos+3]&0x20 else 0)
+    if start+14>pos+188 or data[start:start+3]!=b'\x00\x00\x01':
+        return None
+    if data[start+3]!=0xe0 and (video_only or data[start+3]!=0xc0):
+        return None
+    if not data[start+7]&0x80:
+        return None
+    a,b,c,d,e = data[start+9:start+14]
+    return ((a&14)<<29)|(b<<22)|((c>>1)<<15)|(d<<7)|(e>>1)
+
+
+def busy_command(item):
+    # Feed rendered status through a pipe. User names never become filter text.
+    args = notice_command(item)
+    first = args.index('-map')
+    for i in (first+1, first+3):
+        if args[i].startswith('0:v:'):
+            args[i] = '1:v:0'
+    args[first:first] = ['-f','image2pipe','-framerate','2','-vcodec','png',
+                         '-probesize','32','-analyzeduration','1','-i','pipe:0']
+    pos = args.index('-c')
+    args[pos:pos+2] = ['-c:a','copy','-vf','fps=25,format=yuv420p','-c:v','libx264',
+                       '-threads:v','1','-preset','veryfast','-tune','zerolatency',
+                       '-profile:v','baseline','-g','25','-sc_threshold','0']
+    return args
+
+
+def wait_for_tuner(item,write,retry,stopped,offset=0,receivers=None):
     """Cut at a video PES boundary and resume the same MPEG-TS presentation clock."""
     options = dict(stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-    with subprocess.Popen(notice_command(item),**options) as process:
+    command = notice_command(item)
+    if receivers:
+        command = busy_command(item)
+        options['stdin'] = subprocess.PIPE
+    mp4 = item.get('browser_mp4')
+    args = browser_mux(command) if mp4 else continue_mux(command,offset)
+    with subprocess.Popen(args,**options) as process:
+        def cards():
+            start = time.monotonic()
+            try:
+                while process.poll() is None:
+                    rows = receivers()
+                    page = int((time.monotonic()-start)//5)%max(1,(len(rows)+2)//3)
+                    process.stdin.write(channel_icons.busy_card(rows,item['mode']=='TV',page))
+                    process.stdin.flush()
+            except (ValueError,OSError):
+                pass
+            finally:
+                with contextlib.suppress(OSError,ValueError):
+                    process.stdin.close()
+        if receivers:
+            writer = threading.Thread(target=cards,daemon=True)
+            writer.start()
         pending = b''
         pipe = None
         check = time.monotonic()+.5
         try:
-            while not stopped() and (chunk:=process.stdout.read1(65536)):
+            while not stopped() and (chunk:=media_chunk(process.stdout,mp4)):
+                if mp4:
+                    if time.monotonic()>=check:
+                        pipe = retry()
+                        if pipe is not None:
+                            return pipe,0
+                        check = time.monotonic()+.5
+                    write(chunk)
+                    continue
                 data = pending+chunk
                 end = len(data)//188*188
                 pending = data[end:]
@@ -707,19 +975,17 @@ def wait_for_tuner(item,write,retry,stopped):
                     # The bundled notice has no B frames. Read the next video
                     # timestamp, accounting for the optional adaptation field.
                     for pos in range(0,end,188):
-                        if not data[pos+1]&0x40:
+                        pts = packet_pts(data,pos,video_only=True)
+                        if pts is None:
                             continue
-                        start = pos+4+(1+data[pos+4] if data[pos+3]&0x20 else 0)
-                        if data[start:start+4]!=b'\x00\x00\x01\xe0':
-                            continue
-                        a,b,c,d,e = data[start+9:start+14]
-                        pts = ((a&14)<<29)|(b<<22)|((c>>1)<<15)|(d<<7)|(e>>1)
                         if pos:
                             write(data[:pos])
                         return pipe,pts/90000+.04
                 write(data[:end])
         finally:
             process.kill()
+            if receivers:
+                writer.join(timeout=1)
     return None,0
 
 
@@ -727,11 +993,21 @@ def stream(pipe,item,write,stopped=lambda:False,offset=0):
     options = dict(stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     with station_picture(item) as picture, contextlib.ExitStack() as stack:
-        args = command(item,picture)
-        if offset:
-            # The new muxer starts new continuity counters on the same PIDs.
-            args[-1:-1] = ['-output_ts_offset',str(offset),'-mpegts_flags','+initial_discontinuity']
+        mp4 = item.get('browser_mp4')
+        video = None
+        if os.name=='posix' and item['mode']!='TV' and getattr(pipe.feed,'history',None) is not None:
+            try:
+                display = radio_display.Display(item,picture,pipe.feed.history)
+                video = radio_display.PicturePipe(display)
+                stack.callback(video.close)
+                options['pass_fds'] = (video.reader,)
+            except (OSError,ValueError):
+                logging.warning('Could not open live radio display, using station picture')
+        args = command(item,picture,video.reader if video else None)
+        args = browser_mux(args) if mp4 else continue_mux(args,offset)
         process = stack.enter_context(subprocess.Popen(args,**options))
+        if video:
+            video.start()
         done = threading.Event()
         last = time.monotonic()
         def feed():
@@ -740,15 +1016,21 @@ def stream(pipe,item,write,stopped=lambda:False,offset=0):
                     block = pipe.get(timeout=10)
                     if block is None:
                         break
+                    if video:
+                        video.advance(len(block))
                     process.stdin.write(block)
-                    if picture:
+                    if picture or video:
                         process.stdin.flush()
             except (OSError,queue.Empty):
                 pass
             finally:
+                if video:
+                    video.finish()
                 with contextlib.suppress(OSError):
                     process.stdin.close()
-                process.kill()
+                # Drain the last encoded frame before changing to the notice.
+                if not pipe.feed.preempted:
+                    process.kill()
 
         def guard():
             while not done.wait(.5):
@@ -759,10 +1041,27 @@ def stream(pipe,item,write,stopped=lambda:False,offset=0):
         writer = threading.Thread(target=feed,daemon=True)
         writer.start()
         threading.Thread(target=guard,daemon=True).start()
+        pending = b''
+        latest = None
         try:
-            while chunk:=process.stdout.read1(65536):
-                write(chunk)
+            while chunk:=media_chunk(process.stdout,mp4):
+                if mp4:
+                    write(chunk)
+                    last = time.monotonic()
+                    continue
+                data = pending+chunk
+                end = len(data)//188*188
+                pending = data[end:]
+                if not end:
+                    continue
+                for pos in range(0,end,188):
+                    pts = packet_pts(data,pos)
+                    if pts is not None and (latest is None or (pts-latest)%(1<<33)<(1<<32)):
+                        latest = pts
+                write(data[:end])
                 last = time.monotonic()
+            # Leave room for one 25 fps frame and AAC encoder priming.
+            return offset if latest is None else latest/90000+.064
         finally:
             done.set()
             process.kill()
@@ -818,7 +1117,7 @@ class Handler(BaseHTTPRequestHandler):
                 return bool(select.select([self.connection],[],[],0)[0]) and not self.connection.recv(1,socket.MSG_PEEK)
             except OSError:
                 return True
-        server.hub.play(item,output,disconnected)
+        server.hub.play(item,output,disconnected,client_ip=self.client_address[0])
         if not started:
             self.reply(503,dict(error='No signal'))
 
@@ -1002,7 +1301,7 @@ class Sharing:
             except (OSError,ValueError,KeyError,TypeError):
                 self.error = 'Check the home network address and restart sharing.'
 
-    def configure_record(self,config):
+    def configure_record(self,config,client_ip=""):
         # The remote control socket can outlive both a browser and a tuner change.
         recorder = self.radio.remote
         with self.lock, self.hub.lock, recorder.lock:
@@ -1012,7 +1311,10 @@ class Sharing:
                     recorder.error = 'No free SDR assigned to radio. Check Advanced settings.'
                     return
                 recorder.radio = target
+            original = recorder.tab
             recorder.configure(config)
+            if recorder.tab is not None and recorder.tab is not original:
+                recorder.tab.client_ip = client_ip
 
     def token(self,key):
         return hmac.digest(self.secret.encode(),key.encode(),'sha256').hex()[:32]

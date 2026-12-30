@@ -17,7 +17,7 @@
  const set=(id,value)=>{if(el(id).textContent!==value)el(id).textContent=value};
  const onlineOn=()=>mode!=="local",localOn=()=>mode!=="online";
  const status={starting:"Tuning AIS",live:"Receiving",error:"SDR unavailable",busy:"Waiting for receiver",
-   missing:"No receiver",reserved:"Receiver reserved",offline:"Reconnecting",connecting:"Connecting",
+   missing:"No receiver",stopped:"Stopped",reserved:"Receiver reserved",offline:"Reconnecting",connecting:"Connecting",
    online:"Online",limit:"Online limit",unavailable:"Feed unavailable",delay:"Updating area"};
  const nav=["Under way","At anchor","Not under command","Restricted manoeuvrability","Constrained by draught","Moored","Aground","Fishing","Under sail",null,null,"Towing astern","Pushing ahead",null,"AIS safety device"];
  const label=a=>a.name||a.call||a.id;
@@ -180,7 +180,7 @@
    set("bState",parts.join(" · "));el("bStatus").classList.toggle("live",live||net);
    set("bMessages",localOn()?(radio.messages||0).toLocaleString()+" AIS messages":"Open Waters AIS");
    set("bHz",onlineOn()&&updated?"Updated "+elapsed(Math.floor((Date.now()-updated)/1000))+" ago":localOn()?"AIS A + B":"Online");
-   const radioError={busy:"Receiver in use. Retrying…",reserved:"No radio receiver assigned.",missing:"Connect a compatible SDR.",error:"SDR unavailable. Retrying…",offline:"Reconnecting to SDR…"}[radio.status];
+   const radioError={busy:"Receiver in use. Retrying…",stopped:"Stopped in Advanced settings. Reopen this mode to resume.",reserved:"Choose Boat tracking or Automatic in Advanced settings.",missing:"Connect a compatible SDR.",error:"SDR unavailable. Retrying…",offline:"Reconnecting to SDR…"}[radio.status];
    const netError={limit:"Online limit reached. Retrying…",unavailable:"Online feed unavailable. Retrying…"}[remote.status];
    set("bHint",[radioError,netError,lastBox==="limited"&&"Online area limited. Zoom in for full coverage."].filter(Boolean).join(" "));
    el("bWait").hidden=!!rows.length;

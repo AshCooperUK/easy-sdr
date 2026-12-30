@@ -3,9 +3,11 @@
 !requirements.txt
 !scanner.py
 !iptv.py
+!radio_display.py
 !tuners.py
 !web_account.py
 !login.html
+!remote_player.html
 !account.js
 !receiver-busy.mp4
 !programme.py
@@ -75,3 +77,6 @@ speech/mac
 
 !aiscatcher-0.71.tar.gz
 !boat.*
+
+!spectrum.*
+!freeview-regions.json

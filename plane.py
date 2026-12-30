@@ -94,24 +94,28 @@ class Tracker:
         self.sharing=sharing
         self.lock=threading.Lock()
         self.clients=0
+        self.peers={}
+        self.use=None
+        self.stopped=False
         self.proc=None
         self.retry=0
 
     def release(self):
         if self.proc is not None:
             self.proc=None
+            self.use=None
             self.resources.close()
 
     def acquire(self,hub):
         with hub.lock:
             count=hub.count()
             hub.assignments.detect(count)
-            indexes=list(hub.assignments.candidates('radio',service='web'))
+            indexes=list(hub.assignments.candidates(self.owner,service='web'))
             if not indexes:
                 return 'reserved' if count else 'missing'
             for i in indexes:
                 radio=hub.device(i)
-                if i in hub.feeds or i in hub.scans or radio.tv_active or radio.tabs:
+                if i in hub.priority or i in hub.feeds or i in hub.scans or radio.tv_active or radio.tabs:
                     continue
                 # Reserve under the allocator's lock, including the USB close boundary.
                 with ExitStack() as stack:
@@ -121,6 +125,8 @@ class Tracker:
                     self.started=time.monotonic()
                     self.resources=stack.pop_all()
                     self.proc=proc
+                    self.use=getattr(radio,'cancel_use',None)
+                    self.update_peers()
                     return 'starting'
             return 'busy'
 
@@ -135,13 +141,20 @@ class Tracker:
     def sample(self):
         hub=self.sharing.hub
         now=time.monotonic()
+        if self.stopped:
+            return dict(status='stopped')
         if now<self.retry:
             return dict(status='error')
         if self.proc is None:
             return dict(status=self.acquire(hub))
         with hub.lock:
             hub.assignments.detect(hub.count())
-            if self.index not in hub.assignments.candidates('radio',service='web'):
+            cancel=getattr(hub.device(self.index),'cancel_use',None)
+            if cancel is not None and cancel.is_set() is True:
+                self.release()
+                self.stopped=True
+                return dict(status='stopped')
+            if self.index in hub.priority or self.index not in hub.assignments.candidates(self.owner,service='web'):
                 self.release()
                 return dict(status='starting')
         if self.proc.poll() is not None:
@@ -171,9 +184,15 @@ class Tracker:
                 self.retry=time.monotonic()+5
                 return dict(status='error')
 
+    def update_peers(self):
+        if self.use is not None:
+            self.use.clients=tuple(self.peers.values())
+
     def session(self,socket):
         with self.lock:
             self.clients+=1
+            self.peers[id(socket)]=getattr(socket,'client_ip','')
+            self.update_peers()
         try:
             while True:
                 socket.send(json.dumps(self.snapshot(),separators=(',',':')))
@@ -187,9 +206,12 @@ class Tracker:
         finally:
             with self.lock:
                 self.clients-=1
+                self.peers.pop(id(socket),None)
+                self.update_peers()
                 if not self.clients:
                     self.release()
                     self.retry=0
+                    self.stopped=False
 
 
 class Online:

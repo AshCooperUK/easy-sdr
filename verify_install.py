@@ -23,7 +23,7 @@ def exchange(ws, req):
 assert page('/ready')=='Easy SDR 4 docker'
 assert '/live.js' in page('/') and 'DEMO MODE' not in page('/')
 assert '/activity.js' in page('/') and 'openActivity' in page('/activity.js')
-for script in ('drive','plane','boat','freeview'):
+for script in ('drive','plane','boat','freeview','spectrum'):
     assert '/'+script+'.js' in page('/') and len(page('/'+script+'.js'))>1000
 assert 'pPortrait' in page('/') and 'bPortrait' in page('/')
 if os.getenv('SCANNER_RECEIVER')=='direct':

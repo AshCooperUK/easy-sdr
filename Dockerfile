@@ -15,10 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends libmpg123-0 lib
     && rm -rf /var/lib/apt/lists/*
 COPY --from=dab-build /build/dab-worker ./
 COPY --from=dab-build /build/datv-worker ./
-COPY datv.py iptv.py rtsp.py channel_icons.py channel-icons.zip programme.py freeview_art.py radio_guide.py reception.py ./
+COPY datv.py radio_display.py iptv.py rtsp.py channel_icons.py channel-icons.zip programme.py freeview_art.py radio_guide.py reception.py ./
 COPY DejaVuSans-Bold.ttf DejaVu-LICENSE.txt ./
 COPY tuners.py receiver-busy.mp4 ./
-COPY web_account.py login.html account.js ./
+COPY web_account.py login.html account.js remote_player.html ./
 COPY recording.py recording.js remote_recording.py ./
 COPY ["Emby tags/", "./Emby tags/"]
 COPY --from=dab-build /wheels/ /wheels/
@@ -58,3 +58,6 @@ COPY registry.zip Flight-Sources.txt ./
 
 COPY --from=ais-build /ais/decoder /usr/local/bin/AIS-catcher
 COPY boat.py boat.js boat.html ./
+
+COPY spectrum.py spectrum.js spectrum.html ./
+COPY freeview-regions.json ./

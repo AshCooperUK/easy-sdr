@@ -661,10 +661,10 @@
  const origin=a=>a.local?"Local SDR":"Online";
  const colour=a=>a.mil?"var(--military)":a.local?"var(--mint)":"var(--lilac)";
  const stateLabels={online:"Online",delay:"Updating",limit:"Online limit reached",delayed:"Data delayed",unavailable:"Feed unavailable",connecting:"Connecting",starting:"Starting receiver",missing:"No SDR connected",
-   busy:"Waiting for receiver",reserved:"Receiver reserved",error:"Receiver unavailable",
+   busy:"Waiting for receiver",stopped:"Stopped",reserved:"Receiver reserved",error:"Receiver unavailable",
    offline:"Reconnecting",mapError:"Map unavailable",live:"Receiving"};
  const hints={limit:"Online allowance reached. Choose Local SDR or try again later.",delayed:"The online feed is stale. Retrying…",unavailable:"Unable to load online aircraft. Retrying…",delay:"Updating area…",busy:"Another session is using the receiver. Retrying automatically.",
-   reserved:"Plane mode needs a radio or Easy SDR receiver.",missing:"Connect a compatible SDR to start.",
+   stopped:"Stopped in Advanced settings. Reopen this mode to resume.",reserved:"Choose Aircraft tracking or Automatic in Advanced settings.",missing:"Connect a compatible SDR to start.",
    offline:"Connection lost. Reconnecting…",error:"Could not read from the SDR. Retrying…",
    starting:"Tuning to 1090 MHz…",connecting:"Connecting to Easy SDR…",mapError:"Close and reopen Plane mode to retry."};
  function asset(tag,url){

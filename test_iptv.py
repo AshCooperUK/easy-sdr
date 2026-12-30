@@ -200,6 +200,47 @@ class Streaming(unittest.TestCase):
         self.addCleanup(hub.close)
         return hub,devices
 
+    def test_custom_radio_stream_uses_only_eligible_tuner_with_web_tab(self):
+        hub,devices = self.pool(2)
+        radio,tv = devices
+        # The web panel is monitoring another band on the only radio.
+        radio.tabs['web'] = [(446006250,'NFM')]
+        radio.recording_tab = None
+        hub.settings({'serial:0':'both','serial:1':'tv'})
+        custom = dict(name='Custom',mode='NFM',hz=169087500)
+        def source(item,data,stop,publish,report):
+            publish(item['_tuner'])
+            stop.wait(5)
+        with patch('iptv.source',side_effect=source):
+            with hub.subscribe(custom,timeout=0) as stream:
+                self.assertEqual(stream.get(timeout=1),0)
+                self.assertEqual(hub.choose(iptv.tune_key(custom),2,'rtsp').index,0)
+                self.assertIsNone(hub.choose(('NFM',171562500,None),2))
+                self.assertEqual(hub.available(2,'tv'),1)
+                self.assertIs(hub.guide_device(),tv)
+        radio.exclusive.assert_called_once_with('iptv')
+        tv.exclusive.assert_not_called()
+
+    def test_only_one_radio_for_service_respects_recordings_and_assignments(self):
+        hub,devices = self.pool(2)
+        for i in (0,1):
+            radio=devices[i]
+            radio.tabs['web'] = [(446006250,'NFM')]
+            hub.settings({'serial:'+str(i):'radio','serial:'+str(1-i):'tv'})
+            for service in ('iptv','rtsp'):
+                radio.recording_tab = 'web'
+                self.assertIsNone(hub.available(2,'radio',service))
+                radio.recording_tab = None
+                self.assertEqual(hub.available(2,'radio',service),i)
+                radio.tv_active = 'spectrum'
+                self.assertIsNone(hub.available(2,'radio',service))
+                radio.tv_active = False
+            hub.settings({'serial:'+str(i):'web'})
+            self.assertIsNone(hub.available(2,'radio','iptv'))
+            hub.settings({'serial:'+str(i):'both','serial:'+str(1-i):'both'})
+            self.assertEqual(hub.available(2,'radio','iptv'),1-i)
+            radio.tabs.clear()
+
     def test_multiple_tuners_share_only_compatible_streams(self):
         hub,devices = self.pool(9)
         stations = [dict(self.channel,mode='TV',hz=hz) for hz in (554000000,602000000)]
@@ -351,6 +392,161 @@ class Streaming(unittest.TestCase):
             self.assertFalse(viewer.is_alive())
             capture.assert_not_called()
             self.assertFalse(hub.viewers)
+
+    def test_analyser_preempts_playing_m3u_then_resumes_on_same_connection(self):
+        import spectrum
+        hub,devices = self.pool(2)
+        hub.settings({'serial:0':'both','serial:1':'tv'})
+        item = next(c for c in iptv.Catalogue(self.data).items.values() if c['mode']=='NFM')
+        item = dict(item,emby_radio=True)
+        buffers = [bytearray() for _ in range(3)]
+        phase = 0
+        stopped = threading.Event()
+        calls = []
+        def samples(channel,data,stop,publish,report):
+            calls.append(channel['_tuner'])
+            while not stop.wait(.018):
+                publish(bytes(1600))
+        def write(block):
+            buffers[phase].extend(block)
+        def wait_video(n,count):
+            until = time.monotonic()+6
+            while time.monotonic()<until:
+                data = bytes(buffers[n])
+                if sum(iptv.packet_pts(data,i,True) is not None for i in range(0,len(data),188))>=count:
+                    return
+                time.sleep(.05)
+            self.fail(f'No video in phase {n} ({len(buffers[n])} bytes)')
+        with patch('iptv.source',side_effect=samples):
+            viewer = threading.Thread(target=hub.play,args=(item,write,stopped.is_set),daemon=True)
+            viewer.start()
+            try:
+                wait_video(0,20)
+                with spectrum.reserve(hub,'serial:0'):
+                    phase = 1
+                    wait_video(1,38)
+                    self.assertEqual(calls,[0])
+                phase = 2
+                until = time.monotonic()+4
+                while len(calls)<2 and time.monotonic()<until:
+                    time.sleep(.05)
+                self.assertEqual(calls,[0,0])
+                wait_video(2,42)
+            finally:
+                stopped.set()
+                viewer.join(3)
+        self.assertFalse(viewer.is_alive())
+        self.assertFalse(hub.viewers)
+        data = b''.join(buffers)
+        times = [t for i in range(0,len(data),188) if (t:=iptv.packet_pts(data,i,True)) is not None]
+        self.assertTrue(all(0<b-a<18000 for a,b in zip(times,times[1:])))
+        result = subprocess.run([iptv.freeview.ffmpeg(),'-loglevel','error','-xerror','-i','pipe:0',
+            '-map','0:v','-vf','scale=32:18,format=gray','-f','rawvideo','pipe:1',
+            '-map','0:a','-f','null','-'],input=data,capture_output=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+        size = 32*18
+        frames = [result.stdout[i:i+size] for i in range(0,len(result.stdout),size)]
+        self.assertGreater(len(frames),90)
+        # Lossy video encoding can change individual pixels between keyframes.
+        diff = [sum(abs(x-y) for x,y in zip(frames[10],f))/size for f in frames]
+        self.assertLess(diff[-10],2)
+        self.assertGreater(sum(d>5 for d in diff),20)
+
+    def test_analyser_moves_rtsp_viewers_to_free_radio_without_notice(self):
+        import spectrum
+        hub,devices = self.pool(2)
+        item = dict(name='Test',hz=169087500,mode='NFM')
+        def samples(channel,data,stop,publish,report):
+            publish(channel['_tuner'])
+            stop.wait(5)
+        def stream(pipe,channel,write,stopped,offset):
+            write(pipe.get(timeout=2))
+            if not offset:
+                hold.enter_context(spectrum.reserve(hub,'serial:1'))
+                self.assertTrue(pipe.feed.preempted)
+            return 10
+        indexes = []
+        with contextlib.ExitStack() as hold,patch('iptv.source',side_effect=samples),patch('iptv.stream',side_effect=stream), \
+                patch('iptv.wait_for_tuner') as notice:
+            hub.play(item,indexes.append,service='rtsp')
+            notice.assert_not_called()
+        self.assertEqual(indexes,[1,0])
+
+    def test_shared_channel_reports_each_active_connection(self):
+        hub,devices = self.pool(1)
+        def samples(item,data,stop,publish,report):
+            stop.wait(6)
+        item = dict(self.channel,mode='TV')
+        stop = threading.Event()
+        stop.client_ip = '192.168.1.65'
+        def clients():
+            return hub.settings()['receivers'][0]['clients']
+        with patch('iptv.source',side_effect=samples), hub.browser(item,stop,Mock()):
+            with hub.subscribe(item,service='rtsp',client_ip='192.168.1.77'):
+                with hub.subscribe(dict(item,emby_tv=True),client_ip='192.168.1.10'):
+                    self.assertEqual(clients(),['Browser · 192.168.1.65','Emby server · 192.168.1.10','RTSP · 192.168.1.77'])
+                self.assertEqual(clients(),['Browser · 192.168.1.65','RTSP · 192.168.1.77'])
+            self.assertEqual(clients(),['Browser · 192.168.1.65'])
+
+    def test_named_receiver_notice_only_includes_public_activity(self):
+        hub,dev = self.pool(2)
+        hub.settings({'serial:0':'spectrum','serial:1':dict(role='both',alias='Roof aerial',note='private comment')})
+        def source(item,data,stop,publish,report):
+            stop.wait(6)
+        item = dict(hz=169087500,mode='NFM',name='Custom station')
+        with patch('iptv.source',side_effect=source),hub.subscribe(item) as pipe:
+            rows = hub.busy_rows()
+            self.assertIn('Reserved · Signal analyser',rows[0][1])
+            self.assertEqual(rows[1][0],'SDR 2 · Roof aerial')
+            for text in ('Radio','IPTV','Custom station','169.0875 MHz'):
+                self.assertIn(text,rows[1][1])
+            self.assertNotIn('private',str(rows))
+            self.assertNotIn('serial:',str(rows))
+            for tv in (True,False):
+                self.assertTrue(iptv.channel_icons.busy_card(rows,tv,0).startswith(b'\x89PNG'))
+            with self.assertRaises(iptv.freeview.ReceiverBusy):
+                with hub.browser(self.channel,threading.Event(),Mock()):
+                    self.fail('Busy TV request opened a second receiver')
+            row = hub.settings()['receivers'][1]
+            with hub.subscribe(item) as second:
+                self.assertIn('error',hub.release_session(row['id'],row['session']))
+                self.assertFalse(pipe.feed.stop.is_set())
+                new = hub.settings()['receivers'][1]
+                self.assertIn('stopping',hub.release_session(new['id'],new['session']))
+                self.assertIsNone(second.get(timeout=1))
+                self.assertTrue(second.feed.released)
+                self.assertFalse(second.feed.preempted)
+            self.assertIn('error',hub.release_session(new['id'],new['session']))
+            self.assertEqual(hub.available(2),1)
+
+    def test_stop_on_dashboard_targets_only_selected_scan_or_viewer(self):
+        hub,devices = self.pool(2)
+        scan = threading.Event()
+        def samples(item,data,stop,publish,report):
+            publish(b'start')
+            stop.wait(5)
+        with patch('iptv.source',side_effect=samples),hub.exclusive(scan) as i:
+            with hub.browser(self.channel,threading.Event(),Mock()) as blocks:
+                self.assertEqual(next(blocks),b'start')
+                rows = hub.settings()['receivers']
+                self.assertIn('stopping',hub.release_session(rows[i]['id'],rows[i]['session']))
+                self.assertTrue(scan.is_set() and scan.released)
+                other = rows[1-i]
+                self.assertFalse(hub.feeds[1-i].stop.is_set())
+                self.assertIn('stopping',hub.release_session(other['id'],other['session']))
+                with self.assertRaises(iptv.freeview.ReceiverStopped):
+                    next(blocks)
+
+    def test_stop_background_and_interactive_receivers(self):
+        hub,devices=self.pool(1)
+        rx=devices[0]
+        for mode in ('plane','boat','spectrum','guide'):
+            rx.tv_active=mode if mode!='guide' else False
+            rx.guide_active=mode=='guide'
+            event=rx.cancel_use=rx.cancel_guide=threading.Event()
+            row=hub.settings()['receivers'][0]
+            self.assertIn('stopping',hub.release_session(row['id'],row['session']))
+            self.assertTrue(event.is_set())
 
     def test_busy_handover_keeps_one_decodable_timeline(self):
         # Start with a full pool. Release it only after the client receives

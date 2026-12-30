@@ -6,6 +6,8 @@ ROOT=Path(__file__).resolve().parent
 OUT=ROOT/'dist'
 GUIDE=ROOT/'output/pdf/Easy SDR Quick Start.pdf'
 BASE=[
+    'spectrum.py','spectrum.js','spectrum.html','test_spectrum.py','freeview-regions.json',
+    'remote_player.html','radio_display.py','test_radio_display.py',
     'drive.html','drive.js','app.webmanifest','icon-192.png','icon-512.png','icon-mask.png','worker.js',
     'test_dashboard.py','test_plane.py','test_plane_windows.py','test_boat.py','test_flights.py','test_airband.py','test_airband.js',
     'plane.py','plane_windows.py','plane.html','plane.js','plane.json.gz','flights.py','airvoice.py',

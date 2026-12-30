@@ -13,16 +13,29 @@
     bar.style.height=(4+i*1.25)+"px";
     meter.append(bar);
   }
-  function reception(strength) {
-    meter.hidden=!Number.isFinite(strength);
+  let signalTimer;
+  function reception(sample) {
+    clearTimeout(signalTimer);
+    meter.hidden=!sample?.total;
     if(meter.hidden) return;
-    meter.setAttribute("aria-valuenow",strength);
-    meter.title="Signal strength at tuning: "+strength+"%";
-    [...meter.children].forEach((bar,i)=>bar.classList.toggle("on",i<Math.round(strength*.11)));
+    signalTimer=setTimeout(()=>reception(null),3500);
+    const loss=sample.bad/sample.total, clean=100*(1-loss);
+    const quality=sample.gap?"USB gap":!loss?"100%":clean>99.99?">99.99%":clean.toFixed(2)+"%";
+    const detail=["Live TV · "+quality+(sample.gap?"":" usable transport data")];
+    if(Number.isFinite(sample.rf)) detail.push("RF at tuning "+sample.rf+"%");
+    if(Number.isFinite(sample.snr)) detail.push("SNR at tuning "+sample.snr.toFixed(1)+" dB");
+    meter.title=detail.join(" · ");
+    meter.setAttribute("aria-valuetext",meter.title);
+    meter.setAttribute("aria-valuenow",clean.toFixed(3));
+    meter.dataset.value=quality;
+    meter.dataset.state=sample.gap?"gap":loss>=.01?"poor":loss?"fair":"clean";
+    [...meter.children].forEach((bar,i)=>bar.classList.toggle("on",!sample.gap && i<Math.round(clean*.11)));
   }
   function show(state,message,button="") {
     byId("tvBadge").textContent=state;
     overlay.hidden=!message;
+    overlay.classList.toggle("waiting",state==="BUSY");
+    byId("tvOccupants").hidden=byId("tvAuto").hidden=state!=="BUSY";
     overlay.classList.toggle("paused",state==="PAUSED");
     status.textContent=message;
     retry.hidden=!button;
@@ -256,8 +269,8 @@
   open.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>';
   open.setAttribute("aria-haspopup","dialog");
   open.setAttribute("aria-controls","freeview");
-  badge.before(open);
-  byId("tvBadge").after(powerKey("tvPower"));
+  powerButton.before(open);
+  byId("tvBack").after(powerKey("tvPower"));
   updatePower();
   const codec='video/mp4; codecs="avc1.42C01E, mp4a.40.2"';
   let tv=null, channels=[],serial=0,source=null,buffer=null,pending=[],url="",timer;
@@ -315,6 +328,20 @@
       return;
     }
     show("TV",message,menu.disabled?"":"Try again");
+  }
+  function waiting(rows) {
+    if(incoming)clearVideo();
+    const reserved=!rows.length||rows.some(([,activity])=>/^(Idle|Reserved|Disabled)/.test(activity));
+    show("BUSY",reserved?"Waiting for a TV receiver":"All SDRs are in use");
+    const size=overlay.clientHeight<260?2:3;
+    const pages=Math.max(1,Math.ceil(rows.length/size));
+    const page=Math.floor(Date.now()/5000)%pages;
+    byId("tvOccupants").replaceChildren(...rows.slice(page*size,(page+1)*size).map(([name,activity])=>{
+      const line=document.createElement("div"),title=document.createElement("b"),info=document.createElement("span");
+      title.textContent=name; info.textContent=activity;
+      line.append(title,info);
+      return line;
+    }));
   }
   function append() {
     if(!buffer || buffer.updating || !pending.length || source.readyState!=="open") return;
@@ -422,7 +449,7 @@
     send(amateur?"datvScan":"scan");
   };
   open.onclick=()=>{
-    if(!powered || survey) return;
+    if(survey) return;
     attempts=0;
     amateur=false;
     wantedSid=null;
@@ -441,7 +468,7 @@
     connectTV();
   };
   function connectTV() {
-    if(!powered || !panel.open || tv) return;
+    if(!panel.open || tv) return;
     show("TV",attempts?"Reconnecting to Freeview…":"Connecting to TV receiver…");
     const ws=tv=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+streamHost+"/freeview");
     let unavailable="";
@@ -466,7 +493,9 @@
         else if(editor.open) editor.close();
         renderQuick();
       }
-      if(m.strength!=null) reception(m.strength);
+      if(m.waiting)waiting(m.waiting);
+      else if(m.released)fail("Stopped in Advanced settings.");
+      else if(m.strength!=null) reception(m.strength);
       else if(m.error) {
         if(m.serial==null) unavailable=m.error;
         else fail(m.error,!searching && !m.error.includes("components are missing"));
@@ -479,7 +508,10 @@
       else if(m.step) {
         progress.max=m.total;progress.value=m.step;
         status.textContent=(m.hz?(m.hz/1e6)+" MHz · ":"")+"Scanning "+m.step+" of "+m.total+" · "+m.found+" channels";
-      } else if(m.playing!=null) startVideo();
+      } else if(m.playing!=null) {
+        show("TUNING","Starting "+channels[m.playing].name+"…");
+        startVideo();
+      }
     };
     ws.onclose=()=>{
       if(tv===ws) {
@@ -492,7 +524,7 @@
   }
   byId("tvBack").onclick=()=>panel.close();
   panel.onclose=()=>{
-    window.mobileRadio?.play();
+    if(powered) window.mobileRadio?.play();
     clearInterval(guideTimer);
     guide.close();
     tv?.close();tv=null;

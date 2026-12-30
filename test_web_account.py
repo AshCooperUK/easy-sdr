@@ -128,3 +128,85 @@ class LoginTests(unittest.TestCase):
         self.assertTrue(self.account.valid(sid))
         self.assertEqual(post('logout',self.origin,cookie.split(';')[0])[0],200)
         self.assertFalse(self.account.valid(sid))
+
+    def test_private_stream_lifecycle(self):
+        address = self.path/'remote-links.json'
+        items = {17:dict(name='A & <script>test</script>',mode='TV',hz=554000000,sid=17),18:dict(name='Radio',mode='NFM',hz=446006250)}
+        ended = threading.Event()
+        calls = []
+        def play(item,write,stop,client_ip):
+            calls.append((item['hz'],client_ip,item['remote_https']))
+            write(b'test')
+            for _ in range(150):
+                if stop():
+                    ended.set()
+                    return
+                threading.Event().wait(.02)
+        hub = SimpleNamespace(play=play)
+        sharing = SimpleNamespace(lock=threading.Lock(),rtsp=True,server=SimpleNamespace(
+            catalogue=lambda:SimpleNamespace(items=items),hub=hub))
+        server = ThreadingHTTPServer(('127.0.0.1',0),web_account.Handler)
+        server.account = self.account
+        def restart():
+            server.remote = web_account.RemoteLinks(sharing,self.origin,address)
+        restart()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        sid = self.account.login(self.token)[1]
+        def request(method,path,body=None,cookie='',host='example.invalid',**headers):
+            c = http.client.HTTPConnection(*server.server_address,timeout=5)
+            self.addCleanup(c.close)
+            c.request(method,path,json.dumps(body) if body else None,{'Host':host,
+                'Content-Type':'application/json','Origin':self.origin,'Cookie':cookie,'X-Easy-SDR-Client':'192.0.2.2',**headers})
+            return c.getresponse()
+        def post(path,body,auth=True,status=200):
+            response = request('POST','/account/'+path,body,'easy_sdr_session='+sid if auth else '')
+            self.assertEqual(response.status,status)
+            return json.loads(response.read())['message'].removeprefix(self.origin)
+        post('remote-link',dict(channel=17),False,401)
+        post('remote-link',dict(channel=999),status=404)
+        post('refresh-links',dict(confirm=True),False,401)
+        post('refresh-links',dict(confirm=False),status=400)
+        path = post('remote-link',dict(channel=17))
+        other = post('remote-link',dict(channel=18))
+        restart()
+        self.assertEqual(path,post('remote-link',dict(channel=17)))
+        self.assertEqual(request('HEAD',path).status,200)
+        mp4 = path[:-3]+'.mp4'
+        for headers in ({'Accept':'text/html,application/xhtml+xml'},{'Sec-Fetch-Dest':'document'}):
+            html = request('GET',path,**headers)
+            self.assertEqual(html.status,200)
+            self.assertEqual(html.getheader('Content-Type'),'text/html; charset=utf-8')
+            self.assertIn('no-store',html.getheader('Cache-Control'))
+            self.assertIn('nonce-',html.getheader('Content-Security-Policy'))
+            page = html.read()
+            self.assertIn(b'A &amp; &lt;script&gt;',page)
+            self.assertNotIn(b'<script>test',page)
+            self.assertNotIn(path.encode(),page)
+        self.assertEqual(request('HEAD',mp4,Accept='text/html').getheader('Content-Type'),'video/mp4')
+        self.assertEqual(request('HEAD',path,Accept='*/*').getheader('Content-Type'),'video/mp2t')
+        self.assertEqual(request('GET',mp4.replace('/17/','/18/')).status,404)
+        self.assertFalse(calls)
+        self.assertEqual(request('GET',path.replace('/17/','/18/')).status,404)
+        self.assertEqual(request('GET',path,host='other.invalid').status,404)
+        self.assertEqual(request('GET',path+'?another').status,404)
+        sharing.rtsp = False
+        self.assertEqual(request('GET',path).status,404)
+        sharing.rtsp = True
+        items[17]['hz'] += 1
+        self.assertEqual(request('GET',path).status,404)
+        items[17]['hz'] -= 1
+        stream = request('GET',path)
+        self.assertEqual(stream.getheader('Content-Type'),'video/mp2t')
+        self.assertIn('no-store',stream.getheader('Cache-Control'))
+        self.assertEqual(stream.read(4),b'test')
+        self.assertEqual(calls,[(554000000,'192.0.2.2',True)])
+        post('refresh-links',dict(confirm=True))
+        self.assertTrue(ended.wait(1))
+        restart()
+        self.assertEqual(request('GET',path).status,404)
+        self.assertEqual(request('HEAD',other).status,404)
+        self.assertEqual(request('GET',mp4).status,404)
+        self.assertEqual(request('GET',path,Accept='text/html').status,404)
+        self.assertNotEqual(path,post('remote-link',dict(channel=17)))

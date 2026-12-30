@@ -8,6 +8,8 @@ import recording
 from remote_recording import Remote
 from functools import partial
 import logging
+import ipaddress
+import socket as net
 import os
 import json
 import queue
@@ -142,7 +144,7 @@ def request(conn, req):
         if req.headers.get('Origin') not in ORIGINS:
             return conn.respond(403,'Local app only')
         return None
-    if (not EXTERNAL and req.path in ('/home-tv','/remote-record','/receivers','/boats','/boats-online','/vessel-photo','/planes','/planes-online','/flight-info','/station','/airvoice')) or (not BRIDGE and req.path=='/record'):
+    if (not EXTERNAL and req.path in ('/home-tv','/remote-record','/receivers','/spectrum','/boats','/boats-online','/vessel-photo','/planes','/planes-online','/flight-info','/station','/airvoice')) or (not BRIDGE and req.path=='/record'):
         if req.headers.get('Origin') not in ORIGINS:
             return conn.respond(403,'Local app only')
         return None
@@ -158,10 +160,11 @@ def request(conn, req):
         scripts = ('<script src="/account.js"></script><script src="/activity.js"></script>'
                    if DASHBOARDS else f'<script src="/activity.js" data-receiver="{STREAM}"></script>')
         drive = (ROOT/'drive.html').read_text(encoding='utf8')
+        spectrum_view = (ROOT/'spectrum.html').read_text(encoding='utf8')
         marine = (ROOT/'boat.html').read_text(encoding='utf8')
         aircraft = (ROOT/'plane.html').read_text(encoding='utf8')
         body = body.replace('</body>',activity+scripts+drive+'<script src="/drive.js"></script>'
-                            +aircraft+'<script src="/plane.js"></script>'+marine+'<script src="/boat.js"></script></body>')
+                            +aircraft+'<script src="/plane.js"></script>'+marine+'<script src="/boat.js"></script>'+spectrum_view+'<script src="/spectrum.js"></script></body>')
     elif req.path=='/plane.json':
         response=conn.respond(200,'')
         response.body=(ROOT/'plane.json.gz').read_bytes()
@@ -174,7 +177,7 @@ def request(conn, req):
         return response
     elif req.path=='/leaflet.css':
         body,mime=(ROOT/'leaflet.css').read_text(encoding='utf8'),'text/css'
-    elif req.path in ('/activity.js','/drive.js','/plane.js','/boat.js','/leaflet.js') or (DASHBOARDS and req.path=='/account.js'):
+    elif req.path in ('/activity.js','/drive.js','/plane.js','/boat.js','/spectrum.js','/leaflet.js') or (DASHBOARDS and req.path=='/account.js'):
         body, mime = (ROOT/req.path[1:]).read_text(encoding='utf8'),'text/javascript'
     elif req.path == '/radio-now':
         titles = radio_guide.now_playing(DATA,iptv.Catalogue(DATA).items.values())
@@ -261,6 +264,8 @@ class Radio:
         self.gain_status = None
         self.tabs = {}
         self.tv_active = False
+        self.cancel_use = threading.Event()
+        self.cancel_guide = threading.Event()
         self.capturing = False
         self.monitors = set()
         self.lock = threading.Condition()
@@ -339,9 +344,12 @@ class Radio:
         # listener. An exclusive TV request waits for the current USB read only.
         def interrupted():
             with self.lock:
-                return bool(stopping.is_set() or self.tabs or self.tv_active)
+                return bool(stopping.is_set() or self.cancel_guide.is_set() or self.tabs or self.tv_active)
         with self.lock:
-            if self.capturing or interrupted():
+            if self.capturing:
+                return False
+            self.cancel_guide = threading.Event()
+            if interrupted():
                 return False
             self.capturing = True
         try:
@@ -374,6 +382,7 @@ class Radio:
         with self.lock:
             if self.tv_active:
                 raise iptv.Busy()
+            self.cancel_use = threading.Event()
             self.tv_active = owner
             self.lock.notify_all()
         try:
@@ -463,6 +472,9 @@ class Radio:
         requested = None
         try:
             while True:
+                if getattr(tab,'released',False):
+                    socket.close(4001,'Stopped in Advanced settings')
+                    return
                 if not allowed():
                     socket.close(1012,'Receiver assignments changed')
                     return
@@ -470,6 +482,9 @@ class Radio:
                     message = tab.get(timeout=3)
                 except queue.Empty:
                     message = str(self.tv_active)+':pause' if self.tv_active else 'Waiting for the USB receiver…'
+                if getattr(tab,'released',False):
+                    socket.close(4001,'Stopped in Advanced settings')
+                    return
                 if isinstance(message,tuple):
                     plan, data = message[:2]
                     if plan == (requested or DEFAULT_PLAN):
@@ -553,6 +568,40 @@ def stop_marker():
         return None
 
 
+def watch_receivers(sharing,stopping):
+    # Notice arrivals even with the dashboard closed. Avoid querying the
+    # RTL library until the set of USB nodes changes.
+    nodes = None
+    while not stopping.wait(1):
+        try:
+            current = sorted(str(p) for p in Path('/dev/bus/usb').glob('*/*'))
+            if current != nodes:
+                with sharing.lock:
+                    hub = sharing.hub
+                    with hub.lock:
+                        hub.assignments.next_check = 0
+                        hub.assignments.detect(hub.count())
+                nodes = current
+        except (OSError,RuntimeError):
+            logging.warning('Receiver discovery temporarily unavailable')
+
+
+def client_address(ws):
+    """Use the connection peer unless our private nginx service set the header."""
+    try:
+        peer = str(ipaddress.ip_address(ws.remote_address[0]))
+    except (AttributeError,ValueError,TypeError,IndexError):
+        return ''
+    if DASHBOARDS and CONTAINER:
+        try:
+            if peer == net.gethostbyname('easy-sdr-web'):
+                header = ws.request.headers.get('X-Easy-SDR-Client','')
+                return str(ipaddress.ip_address(header)) if '%' not in header else ''
+        except (OSError,ValueError,KeyError):
+            return ''
+    return peer
+
+
 def main():
     global ACCOUNT
     initial = stop_marker()
@@ -573,7 +622,7 @@ def main():
     active,lock,stopping = set(),threading.Lock(),threading.Event()
     if DASHBOARDS:
         ACCOUNT = web_account.Account(Path('/data'),ORIGINS)
-        accounts = web_account.start(ACCOUNT,ADDRESS,active,lock,stopping,DATA)
+        accounts = web_account.start(ACCOUNT,ADDRESS,active,lock,stopping,DATA,sharing)
     elif not EXTERNAL:
         from activity import Activity
         recordings = Activity(DATA)
@@ -583,6 +632,8 @@ def main():
                 return
             active.add(socket)
         try:
+            if socket.request.path in ('/stream','/freeview','/remote-record','/spectrum','/planes','/boats'):
+                socket.client_ip = client_address(socket)
             if socket.request.path=='/library':
                 store.handle(socket)
             elif socket.request.path=='/activity' and not DASHBOARDS and not EXTERNAL:
@@ -590,13 +641,16 @@ def main():
             elif socket.request.path=='/record':
                 recording.session(socket, DATA)
             elif socket.request.path=='/remote-record':
-                radio.remote.handle(socket,sharing.configure_record)
+                radio.remote.handle(socket,lambda config:sharing.configure_record(config,socket.client_ip))
             elif socket.request.path in ('/flight-info','/station','/vessel-photo'):
                 import flights
                 flights.session(socket,DATA)
             elif socket.request.path=='/airvoice':
                 import airvoice
                 airvoice.session(socket)
+            elif socket.request.path=='/spectrum':
+                import spectrum
+                spectrum.session(socket,sharing)
             elif socket.request.path=='/boats':
                 boats.session(socket)
             elif socket.request.path=='/boats-online':
@@ -614,7 +668,10 @@ def main():
                         if action!='status' and not isinstance(changes,dict):
                             raise ValueError
                         with sharing.lock:
-                            reply = sharing.hub.settings(changes)
+                            if changes and set(changes)=={'release','session'}:
+                                reply = sharing.hub.release_session(changes['release'],changes['session'])
+                            else:
+                                reply = sharing.hub.settings(changes)
                     except ValueError:
                         reply = dict(error='Check connected receivers and reopen Advanced settings.')
                     except OSError:
@@ -631,7 +688,10 @@ def main():
                         continue
                     if action not in ('status','enable','disable','reset','rtspOn','rtspOff','links','download','downloadPrompt'):
                         break
-                    socket.send(json.dumps(sharing.change(action)))
+                    result = sharing.change(action)
+                    if DASHBOARDS and accounts.remote and 'enabled' in result:
+                        result['remoteLinks'] = True
+                    socket.send(json.dumps(result))
             elif socket.request.path=='/freeview':
                 freeview.session(socket,DATA/'freeview.json',sharing.hub)
             elif socket.request.path=='/probe':
@@ -649,6 +709,8 @@ def main():
                origins=ORIGINS, compression=None, max_size=4*1024*1024,
                ping_interval=10, ping_timeout=10, close_timeout=1) as server:
         if radio:
+            if sys.platform.startswith('linux') and Path('/dev/bus/usb').is_dir():
+                threading.Thread(target=watch_receivers,args=(sharing,stopping),daemon=True).start()
             guide_worker = threading.Thread(target=radio.guide_loop,args=(DATA,stopping,sharing),daemon=True)
             guide_worker.start()
             art_worker = None

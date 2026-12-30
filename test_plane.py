@@ -61,6 +61,20 @@ class PlaneMode(TestCase):
             self.assertEqual(self.tracker.snapshot()['status'],'missing')
             start.assert_not_called()
 
+    def test_tracking_reservations(self):
+        import boat
+        vessel=boat.Tracker(self.tracker.sharing)
+        self.addCleanup(vessel.release)
+        self.hub.settings({'serial:A':'plane'})
+        with patch.object(self.tracker,'start',return_value=Mock()),patch.object(vessel,'start',return_value=Mock()):
+            self.assertEqual(vessel.snapshot()['status'],'reserved')
+            self.assertEqual(self.tracker.snapshot()['status'],'starting')
+            self.hub.settings({'serial:A':'boat'})
+            self.tracker.snapshot()
+            self.assertIsNone(self.tracker.proc)
+            self.assertEqual(vessel.snapshot()['status'],'starting')
+            self.assertEqual(self.tracker.snapshot()['status'],'reserved')
+
     def test_decoder_failure_releases_receiver(self):
         with patch('plane.decoder',side_effect=OSError("Test")):
             self.assertEqual(self.tracker.snapshot()['status'],'error')

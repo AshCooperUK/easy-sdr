@@ -4,7 +4,7 @@
 header .powerKey {flex:none;display:grid;place-items:center;padding:0;width:36px;min-height:34px;border-radius:10px;box-shadow:none;color:var(--action)}
 header .powerKey[aria-pressed=true]{color:var(--on)}
 header .powerKey[aria-pressed=false]{color:light-dark(#ab352b,#ff9285)}
-.radio.poweredOff #openTV {opacity:.48}
+
 .radio.poweredOff header span::before {background:currentColor}
 .radio.poweredOff .screen {position:relative}
 .radio.poweredOff .screen>:not(#standby) {visibility:hidden}
@@ -18,10 +18,10 @@ header .powerKey[aria-pressed=false]{color:light-dark(#ab352b,#ff9285)}
 
 }
 @container (max-width:350px) {
-  #freeview header>div {display:none}
+  #freeview header .receiverBrand>b {display:none}
   #tvGuideOpen {margin-left:0}
   .radio header {font-size:0;gap:5px}
-  .radio header::before {content:"EASY SDR";font-size:11px}
+  .radio header .receiverBrand>b {display:none}
 }
 body:has(#freeview[open]) .radio {visibility:hidden}
 body:has(#freeview[open]) {overflow:hidden}
@@ -40,13 +40,32 @@ body:has(#freeview[open]) {overflow:hidden}
 #tvNowTitle {font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #tvNowTime {margin-left:auto;flex:none;font:500 clamp(12px,2cqw,15px) Consolas,monospace}
 #tvMeter {display:flex;gap:3px;align-items:end;flex:none}
-#tvMeter i {width:5px;background:var(--lit);border-radius:1px;opacity:.22}
+#tvMeter::before {content:"Quality " attr(data-value);font:600 13px/1.2 Consolas,monospace;margin-right:5px;color:var(--quality,var(--lit))}
+#tvMeter[data-state=fair],#tvMeter[data-state=gap] {--quality:#ffce72}
+#tvMeter[data-state=poor] {--quality:#ff9985}
+#tvMeter i {width:5px;background:var(--quality,var(--lit));border-radius:1px;opacity:.22}
 #tvMeter i.on {opacity:1}
 #tvStage {margin:12px 0;border-radius:12px;overflow:hidden;background:#050b0f;position:relative}
 #tvVideo {display:block;width:100%;aspect-ratio:16/9;max-height:max(180px,calc(100dvh - 550px));object-fit:contain;background:#000}
 #tvVideo:fullscreen {max-height:none;width:100%;height:100%}
 #tvOverlay {position:absolute;inset:0;display:grid;align-content:center;justify-items:center;text-align:center;padding:14px;gap:18px;color:var(--glow);background:var(--glass);font-size:16px}
 #tvProgress {accent-color:var(--lit);width:70%}
+#tvOverlay.waiting {gap:10px;background:linear-gradient(135deg,#132e39,#071e27);color:#ecf7fb}
+#tvOverlay.waiting #tvStatus {font-size:clamp(16px,2.4vw,24px);font-weight:700}
+#tvOccupants {width:min(94%,540px);display:grid;gap:6px;min-width:0}
+#tvOccupants>div {display:grid;text-align:left;border-left:3px solid #86ebc5;border-radius:6px;
+  background:#061920b8;padding:9px 14px;gap:3px;min-width:0}
+#tvOccupants b,#tvOccupants span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tvOccupants span {font-size:14px;color:#b7d1dc}
+#tvAuto {font-weight:600;color:#86ebc5;font-size:14px}
+
+@media(max-height:870px),(max-width:610px) {
+  #tvOverlay.waiting {gap:5px;padding:6px}
+  #tvOverlay.waiting #tvStatus {font-size:16px}
+  #tvOccupants {gap:4px;font-size:13px}
+  #tvOccupants>div {padding:4px 9px;gap:1px}
+  #tvOccupants span,#tvAuto {font-size:12px}
+}
 #tvOverlay.paused {background:#050b0f66}
 #tvRetry {min-width:110px;padding:6px 16px}
 #tvVideo:focus-visible {outline:2px solid var(--lit);outline-offset:-3px}
@@ -93,6 +112,7 @@ body:has(#freeview[open]) {overflow:hidden}
   #freeview footer {margin-top:8px}
   #freeview .screen {padding:11px 12px}
   #tvMeter {gap:2px}
+  #tvMeter::before {content:attr(data-value)}
   #tvMeter i {width:3px}
   #tvSource {font-size:13px}
   #tvBack,#tvGuideOpen {padding-inline:6px;font-size:12px}
@@ -102,7 +122,7 @@ body:has(#freeview[open]) {overflow:hidden}
   #tvBrand {display:none}
 }
 @container (max-width:350px) {
-  #tvMeter {display:none}
+  #tvMeter i {display:none}
   #freeview footer {gap:5px}
 }
 @container (max-width:305px) {
@@ -139,17 +159,30 @@ body:has(#freeview[open]) {overflow:hidden}
   #tvGuideList small {font-size:12px;margin-bottom:2px}
   #tvGuideStatus {padding:9px 12px}
 }
+.receiverBrand{display:grid;gap:3px;min-width:0;flex:1 1 0;white-space:nowrap}
+.receiverBrand>b{font-size:12px;font-weight:750;letter-spacing:.6px;overflow:hidden;text-overflow:ellipsis}
+.receiverBrand>span{line-height:14px;font-weight:650}
+@container(max-width:400px){
+ .receiverBrand>b{font-size:11px;letter-spacing:0}
+ #freeview header .receiverBrand>b{display:none}
+ #freeview header .receiverBrand>span{font-size:10px;letter-spacing:0}
+ #freeview header :is(#tvBack,#tvGuideOpen){padding-inline:6px;font-size:12px}
+}
+@container(max-width:330px){
+ #freeview header{flex-wrap:wrap}
+ #freeview header .receiverBrand{flex-basis:100%}
+}
 </style>
 <dialog id="freeview" aria-label="Freeview TV">
-  <header><div>EASY SDR<b id="tvBrand"> &nbsp; / &nbsp; TOUCH</b></div>
+  <header><div class="receiverBrand"><b>Easy SDr<b id="tvBrand"> Scanner</b></b><span id="tvBadge" role="status">TV</span></div>
     <button id="tvGuideOpen" aria-haspopup="dialog" aria-controls="tvGuide" disabled>TV guide</button>
-    <button id="tvBack">Back to radio</button><span id="tvBadge">TV</span>
+    <button id="tvBack">Back to radio</button>
   </header>
   <section class="screen" aria-label="TV receiver display">
     <div class="row top"><span id="tvBand">UK Freeview TV</span><span id="tvSource"></span></div>
     <div class="row">
       <div id="tvPicker" class="channelPicker"><h2 id="tvTitle">Freeview TV</h2><select id="tvChannels" aria-label="Choose TV channel"></select></div>
-      <div id="tvMeter" role="meter" aria-label="Signal strength at tuning" aria-valuemin="0" aria-valuemax="100" hidden></div>
+      <div id="tvMeter" role="meter" aria-label="Live TV reception quality" aria-valuemin="0" aria-valuemax="100" hidden></div>
     </div>
     <div id="tvNow" role="status" hidden>
       <span id="tvNowTitle"></span><span id="tvNowTime"></span>
@@ -159,6 +192,8 @@ body:has(#freeview[open]) {overflow:hidden}
     <video id="tvVideo" playsinline tabindex="0" aria-label="Live television. Press space to pause."></video>
     <div id="tvOverlay">
       <div id="tvStatus" role="status"></div>
+      <div id="tvOccupants" hidden></div>
+      <div id="tvAuto" hidden>Your channel will start automatically.</div>
       <progress id="tvProgress" hidden aria-label="TV scan"></progress>
       <button id="tvRetry" hidden>Try again</button>
     </div>
@@ -184,13 +219,15 @@ body:has(#freeview[open]) {overflow:hidden}
   <div id="tvGuideList"></div>
   <div id="tvGuideStatus" role="status"></div>
 </dialog>
-<dialog id="tvQuickDialog" class="controlDialog" aria-labelledby="tvQuickTitle">
+<dialog id="tvQuickDialog" class="controlDialog prefsPanel" aria-labelledby="tvQuickTitle">
   <form id="tvQuickForm">
-    <h2 id="tvQuickTitle">Quick TV favourites</h2>
+    <div class="prefsHead"><h2 id="tvQuickTitle">Quick TV favourites</h2><button type="button" class="prefsClose" data-dismiss="cancelTVQuick" aria-label="Close" title="Close"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
+    <div class="prefsScroll"><div class="prefsCard shortcutFields">
     <label>Button<select id="tvQuickSlot"></select></label>
     <label>Channel<select id="tvQuickChannel" required></select></label>
     <div role="alert" id="tvQuickError"></div>
-    <div class="row">
+    </div></div>
+    <div class="row prefsFoot">
       <button type="button" id="clearTVQuick">Clear</button>
       <button type="button" id="cancelTVQuick">Cancel</button>
       <button class="main" id="saveTVQuick">Save</button>

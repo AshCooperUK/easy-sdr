@@ -13,6 +13,14 @@ Extract one release package to a writable folder. Choose the named download unde
 
 Open [Easy SDR](http://127.0.0.1:8080/) on that computer. [Connection test](http://127.0.0.1:8080/check) includes a demo if no dongle is connected. Fresh installs include 18 radio groups and 500 presets. Updates keep your saved library and quick favourites. The ATC group and some FM and DAB stations are regional examples from East Anglia. Use **Find local** to add stations in your area. To copy your own, use Export JSON and Import file.
 
+## Latest changes on main
+
+* Open **Signal analyser** to inspect a live spectrum and waterfall, measure a peak or review VNA files. Choosing a busy receiver can interrupt its stream.
+* In **Advanced settings**, name your receivers, assign services and see which clients are connected before stopping a session.
+* Freeview scans use the saved UK receiver postcode to help select regional services. Reception still depends on the tuner and aerial.
+* On a managed server configured for HTTPS, **Home TV streaming** provides separate channel links for browsers and VLC. Each link grants playback without a login. Keep it private. **Refresh remote tokens** invalidates the shared links.
+* On Linux, macOS and Docker, the radio video shows the selected station, live signal level in dBFS and an RF waterfall. Neighbouring presets stay private. Windows retains the static station image.
+
 ## What's new in 1.4
 
 Use the icons across the radio header to switch modes. On a phone the two map icons stay hidden. The TV icon opens Freeview and the pulse opens your recording library.

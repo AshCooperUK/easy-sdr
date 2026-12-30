@@ -17,6 +17,20 @@ SERVICE = dict(name='Test',hz=437000000,code='1/2',rate=333000,sid=5,number=None
 
 
 class AmateurTV(unittest.TestCase):
+    def test_clipping_recovery_resets_per_tune(self):
+        dev=MagicMock(valid_gains_db=[0,19.7,29.7,40.2],center_freq=146500000)
+        dev.read_bytes.side_effect=lambda n: bytes([255 if dev.gain in ('auto',40.2) else 127])*n
+        stop=threading.Event()
+        self.assertEqual(datv.settle(dev,stop)[0],127)
+        self.assertEqual(dev.gain,29.7)
+        dev.read_bytes.side_effect=lambda n: bytes([123])*n
+        self.assertEqual(datv.settle(dev,stop)[0],123)
+        self.assertEqual(dev.gain,'auto')
+        stop.set()
+        dev.read_bytes.reset_mock()
+        self.assertFalse(datv.settle(dev,stop))
+        dev.read_bytes.assert_not_called()
+
     def test_noise_and_centre_spike_are_not_stations(self):
         rng = np.random.default_rng(43)
         noise = rng.normal(145,10,datv.BLOCK*3)

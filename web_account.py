@@ -2,12 +2,17 @@
 from collections import deque
 import contextlib
 import hashlib
+import html
+from pathlib import Path
 import hmac
 from http.cookies import SimpleCookie, CookieError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import secrets
+import re
+import select
+import socket
 import tempfile
 import threading
 import time
@@ -96,6 +101,65 @@ class Account:
             return 200,'Password saved. Other sessions have been signed out.'
 
 
+class RemoteLinks:
+    """Persistent, channel-specific bearer links. Only an admin may issue or revoke."""
+    def __init__(self,sharing,origin,path):
+        self.sharing,self.origin,self.path = sharing,origin,path
+        self.revoked = threading.Event()
+        self.links = {}
+        try:
+            saved = json.loads(path.read_text())
+            if isinstance(saved,dict):
+                for key,row in saved.items():
+                    if (key.isdecimal() and len(key)<=12 and isinstance(row,list) and len(row)==2
+                            and isinstance(row[0],str) and re.fullmatch(r'[A-Za-z0-9_-]{43}',row[0])):
+                        self.links[key] = row
+        except (OSError,ValueError):
+            pass  # Never accept a token that could not be loaded.
+
+    @staticmethod
+    def identity(item):
+        return [item['mode'],item['hz'],item.get('sid')]
+
+    def issue(self,key):
+        with self.sharing.lock:
+            server = self.sharing.server
+            if not server or not self.sharing.rtsp:
+                return 409,'Enable streaming and RTSP first.'
+            item = server.catalogue().items.get(key) if type(key) is int else None
+            if not item:
+                return 404,'Select an available channel.'
+            key = str(key)
+            identity = self.identity(item)
+            if key not in self.links or self.links[key][1]!=identity:
+                updated = {**self.links,key:[secrets.token_urlsafe(32),identity]}
+                private_write(self.path,json.dumps(updated))
+                self.links = updated
+            return 200,f'{self.origin}/account/live/{key}/{self.links[key][0]}.ts'
+
+    def refresh(self):
+        with self.sharing.lock:
+            private_write(self.path,'{}')
+            self.links = {}
+            self.revoked.set()
+            self.revoked = threading.Event()
+        return 200,'Remote tokens refreshed. Copy new links for your devices.'
+
+    def resolve(self,path,host):
+        match = re.fullmatch(r'/account/live/([0-9]{1,12})/([A-Za-z0-9_-]{43})[.]ts',path)
+        if not match or 'https://'+host!=self.origin:
+            return
+        key,token = match.groups()
+        with self.sharing.lock:
+            record = self.links.get(key)
+            server = self.sharing.server
+            if not server or not self.sharing.rtsp or not record or not hmac.compare_digest(record[0],token):
+                return
+            item = server.catalogue().items.get(int(key))
+            if item and record[1]==self.identity(item):
+                return server.hub,dict(item,remote_https=True),self.revoked
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -111,9 +175,83 @@ class Handler(BaseHTTPRequestHandler):
             secure = '; Secure' if self.headers['Origin'].startswith('https://') else ''
             self.send_header('Set-Cookie',f'easy_sdr_session={cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age={age}{secure}')
         self.end_headers()
-        self.wfile.write(body)
+        if self.command!='HEAD':
+            self.wfile.write(body)
+
+    def player_page(self,item):
+        nonce = secrets.token_urlsafe(24)
+        page = Path(__file__).with_name('remote_player.html').read_text(encoding='utf8')
+        body = page.replace('@nonce@',nonce).replace('@channel@',html.escape(item['name'])).encode()
+        self.send_response(200)
+        self.send_header('Content-Type','text/html; charset=utf-8')
+        self.send_header('Content-Length',str(len(body)))
+        self.send_header('Cache-Control','private, no-store')
+        self.send_header('Cloudflare-CDN-Cache-Control','no-store')
+        self.send_header('Vary','Accept, Sec-Fetch-Dest')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('X-Robots-Tag','noindex, nofollow, noarchive')
+        self.send_header('Content-Security-Policy',
+            f"default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; "
+            "img-src data:; connect-src 'self'; media-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.end_headers()
+        if self.command!='HEAD':
+            self.wfile.write(body)
+
+    def live(self,remote):
+        mp4 = self.path.endswith('.mp4')
+        path = self.path[:-4]+'.ts' if mp4 else self.path
+        stream = remote.resolve(path,self.headers.get('Host',''))
+        if not stream:
+            return self.reply(404)
+        hub,item,revoked = stream
+        dest = self.headers.get('Sec-Fetch-Dest','').lower()
+        accepts_html = any(part.split(';')[0].strip().lower()=='text/html'
+                           for part in self.headers.get('Accept','').split(','))
+        if not mp4 and (dest=='document' or (not dest and accepts_html)):
+            return self.player_page(item)
+        if mp4:
+            item['browser_mp4'] = True
+        self.connection.settimeout(8)
+        self.close_connection = True
+        started = False
+
+        def output(chunk):
+            nonlocal started
+            if revoked.is_set():
+                raise BrokenPipeError
+            if not started:
+                self.send_response(200)
+                self.send_header('Content-Type','video/mp4' if mp4 else 'video/mp2t')
+                self.send_header('Vary','Accept, Sec-Fetch-Dest')
+                self.send_header('Cross-Origin-Resource-Policy','same-origin')
+                self.send_header('Cache-Control','private, no-store, no-transform')
+                self.send_header('Cloudflare-CDN-Cache-Control','no-store')
+                self.send_header('Accept-Ranges','none')
+                self.send_header('Connection','close')
+                self.end_headers()
+                started = True
+            if chunk:
+                self.wfile.write(chunk)
+
+        def disconnected():
+            try:
+                return revoked.is_set() or (bool(select.select([self.connection],[],[],0)[0])
+                    and not self.connection.recv(1,socket.MSG_PEEK))
+            except OSError:
+                return True
+
+        try:
+            if self.command=='HEAD':
+                return output(None)
+            hub.play(item,output,disconnected,client_ip=self.headers.get('X-Easy-SDR-Client',''))
+            if not started:
+                self.reply(503,'No signal')
+        except OSError:
+            pass
 
     def do_GET(self):
+        if self.path.startswith('/account/live/') and getattr(self.server,'remote',None):
+            return self.live(self.server.remote)
         if self.path.startswith('/account/recordings') and getattr(self.server,'activity',None):
             return self.server.activity.get(self)
         self.reply(404)
@@ -140,6 +278,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400,'Invalid request.')
         sid = account.cookie(self.headers)
         try:
+            if self.path in ('/account/remote-link','/account/refresh-links') and getattr(self.server,'remote',None):
+                if not account.valid(sid):
+                    return self.reply(401,'Sign in again.')
+                if self.path=='/account/remote-link':
+                    return self.reply(*self.server.remote.issue(data.get('channel')))
+                if data.get('confirm') is not True:
+                    return self.reply(400,'Confirm token refresh.')
+                return self.reply(*self.server.remote.refresh())
             if self.path=='/account/recordings/delete' and getattr(self.server,'activity',None):
                 if not account.valid(sid):
                     return self.reply(401,'Sign in again.')
@@ -160,10 +306,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(404)
 
 
-def start(account,address,active,lock,stopping,data=None):
+def start(account,address,active,lock,stopping,data=None,sharing=None):
     # Only nginx can reach this port. Never publish 8081 on the host.
     server = ThreadingHTTPServer((address,8081),Handler)
     server.account = account
+    origin = next((url for url in account.origins if url.startswith('https://')),None)
+    server.remote = RemoteLinks(sharing,origin,account.password.with_name('remote-links.json')) if origin and sharing else None
     if data is not None:
         from activity import Activity
         server.activity = Activity(data)

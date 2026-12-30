@@ -166,6 +166,7 @@ const Library=(()=>{
     el("mhz").value=c?mhz(c.hz):"";
     el("modulation").value=c?.mode||(current().name==="UK FM Radio"?"WFM":"NFM");
     el("backChannel").hidden=!c;
+    el("channelTask").textContent=c?"Edit channel":"Add channel";
     el("storeChannel").textContent=c?"Update channel":"Add channel";
     const copy=el("copyTo");
     copy.hidden=!c || draft.length<2;
@@ -241,7 +242,7 @@ const Library=(()=>{
       change.onclick=handle(()=>{
         stage();
         channelForm(i);
-        panel.scrollTop=0;
+        panel.querySelector(".prefsScroll").scrollTop=0;
         el("presetName").focus();
       });
       remove.onclick=handle(()=>{
@@ -377,7 +378,7 @@ const Library=(()=>{
       }
       render();
       panel.showModal();
-      panel.scrollTop=0;
+      panel.querySelector(".prefsScroll").scrollTop=0;
       say(isFM?"UK FM Radio updated. Save & use to keep your stations.":"Local group added. Save & use to keep it.");
     });
   }
@@ -430,7 +431,7 @@ const Library=(()=>{
     if(local) {findLocal();return}
     render();
     if(slot && !current().channels[slot-1]) el("slot").value=slot;
-    panel.showModal();panel.scrollTop=0;el("groupRows").scrollTop=0;
+    panel.showModal();panel.querySelector(".prefsScroll").scrollTop=0;el("groupRows").scrollTop=0;
   }
   return {restore,open,validate,frequency,nextFree,addDirect,mergeDab,stationNames};
 })();

@@ -368,7 +368,7 @@ def waterfall_row(receiver):
 
 
 def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, report_gain=None,
-            device_index=0, wide_requested=None, gain_history=None):
+            device_index=0, wide_requested=None, gain_history=None, rf_observer=None):
     """Keep multiple USB reads in flight while the previous block is decoded."""
     from rtlsdr import RtlSdr
     from rtlsdr.librtlsdr import librtlsdr
@@ -479,6 +479,8 @@ def capture(publish, monitoring, current_plan, *, gain_request=lambda: None, rep
                         pending=worker.submit(change_gain)
                         return
                     packet = receiver.frame(samples,monitor=monitoring())
+                if rf_observer is not None:
+                    rf_observer(receiver,packet)
                 message = (plan,packet)
                 if wide_requested and wide_requested():
                     keep = publish(message, spectrum=waterfall_row(receiver))

@@ -88,7 +88,7 @@ const Search=(()=>{
       buttons();
     }
     if(local) describeBand();
-    panel.showModal();panel.scrollTop=list.scrollTop=0;
+    panel.showModal();panel.querySelector(".prefsScroll").scrollTop=list.scrollTop=0;
   }
   function describeBand() {
     const dab=sources[Number(source.value)]===bands[1];

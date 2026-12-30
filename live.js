@@ -134,11 +134,11 @@ function powerKey(id){
   button.id=id;
   button.className="powerKey";
   button.innerHTML='<svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M12 2v10 M6.4 5.7a9 9 0 1 0 11.2 0"/></svg>';
-  button.onclick=()=>setPower(!powered);
+  button.onclick=()=>setPower(id==="tvPower"?false:!powered);
   return button;
 }
 const powerButton=powerKey("power");
-badge.after(powerButton);
+badge.parentElement.after(powerButton);
 const streamHost=document.currentScript.dataset.stream || location.host;
 const recorder=radioRecorder(streamHost);
 const help=document.createElement("div");
@@ -831,6 +831,19 @@ function updatePanel() {
 
 // Keep the audio clock running independently of waterfall drawing and UI work.
 let audio, output, player, loading=false, audioFailed=false;
+// The analyser is a silent view. Keep the receiver, recorder and saved mute preference independent.
+function monitorLevel(){
+  return muted || byId("scope")?.open ? 0 : volume.valueAsNumber/100;
+}
+function syncMonitor(){
+  const level=monitorLevel();
+  if(output){
+    output.gain.cancelScheduledValues(audio.currentTime);
+    if(byId("scope")?.open) output.gain.setValueAtTime(0,audio.currentTime);
+    else output.gain.setTargetAtTime(level,audio.currentTime,.009);
+  }
+  if(!level) flush();
+}
 async function enableAudio() {
   if(!powered || loading) return;
   loading=true;
@@ -838,7 +851,7 @@ async function enableAudio() {
     if(!audio) {
       audio=new AudioContext();
       output=audio.createGain();
-      output.gain.value=muted ? 0 : volume.valueAsNumber/100;
+      output.gain.value=monitorLevel();
       if(!window.mobileRadio?.route()) output.connect(audio.destination);
     }
     if(audio.state==="suspended" || audio.state==="interrupted") await audio.resume();
@@ -886,7 +899,7 @@ function displayMeter() {
   Array.from(meter.children).forEach((bar,i)=>bar.classList.toggle("on",i<strength));
 }
 function refresh() {
-  phase=!powered?"OFF":!connected ? (badge.textContent==="TUNING"?"TUNING":"OFFLINE") : paused ? "PAUSED" : !scanning ? "HOLD" :
+  phase=!powered?"OFF":tvPaused?"WAITING":!connected ? badge.textContent : paused ? "PAUSED" : !scanning ? "HOLD" :
     locked ? (gates[selected-1] ? "RECEIVING" : "WAITING") : "SCANNING";
   updatePanel();
   displayMeter();
@@ -1110,8 +1123,7 @@ function updateVolume() {
   window.mobileRadio?.refresh();
   controlIcon("mute",muted?"unmute":"mute",muted?"Unmute":"Mute");
   byId("mute").setAttribute("aria-pressed",String(muted));
-  if(output) output.gain.setTargetAtTime(muted ? 0 : volume.valueAsNumber/100,audio.currentTime,.009);
-  if(muted || !volume.valueAsNumber) flush();
+  syncMonitor();
   saveSettings();
 }
 volume.oninput=()=>{muted=false;updateVolume()};
@@ -1211,6 +1223,13 @@ favHead.innerHTML='<div></div><nav id="favPages" aria-label="Favourite pages" hi
 const favNote=editor.querySelector("p");
 favHead.firstChild.append(byId("editor-title"),favNote);
 editor.prepend(favHead);
+const favClose=byId("closeAdvanced").cloneNode(true);
+favClose.removeAttribute("id");
+favClose.removeAttribute("autofocus");
+favClose.className="prefsClose";
+favClose.dataset.dismiss="cancel";
+favClose.setAttribute("aria-label","Close favourites");
+favHead.append(favClose);
 const pager=byId("favPages"),prevPage=pager.firstChild,nextPage=pager.lastChild;
 let pageStart=0,perPage=1;
 function showPage(start) {
@@ -1392,20 +1411,85 @@ gainMode.onchange=preview;
 const receiverList=byId("receiverList"),receiverHint=byId("receiverHint"),receiverError=byId("receiverError");
 let receiverRequest=null, receiverTimer;
 const services={web:"Easy SDR",iptv:"Home TV",rtsp:"RTSP",record:"Remote recording",guide:"TV guide"};
+const receiverRoleGroups=[
+  ["By signal · app and streams",{radio:"Radio only",tv:"TV only",freeview:"Freeview only",datv:"Amateur TV only"}],
+  ["Tracking & tools",{plane:"Aircraft · ADS-B",boat:"Boats · AIS",spectrum:"Signal analyser"}],
+  ["By service · exclusive",{web:"Easy SDR app",iptv:"HTTP & Xtream",rtsp:"RTSP streams",record:"Remote recording",guide:"TV guide updates"}]
+];
+const receiverRoles=Object.assign({both:"Automatic",disabled:"Disabled"},...receiverRoleGroups.map(x=>x[1]));
+const receiverHelp={
+  both:"All uses, including M3U radio and TV.",
+  radio:"Radio in the app and M3U, including airband and marine audio.",
+  tv:"Freeview and amateur TV. Excludes M3U radio.",
+  freeview:"Freeview channels, TV streams, scans and guide updates.",
+  datv:"Amateur TV reception and scans only.",
+  plane:"Aircraft positions only. ATC audio needs a radio receiver.",
+  boat:"Vessel positions only. Marine audio needs a radio receiver.",
+  spectrum:"Reserved for measurements in the signal analyser.",
+  web:"Only for the Easy SDR app. Excludes external streams.",
+  iptv:"Radio and TV via HTTP, including Emby links and Xtream.",
+  rtsp:"Radio and TV via RTSP, including RTSP links in M3U.",
+  record:"Server-side radio recordings only.",
+  guide:"Background Freeview guide updates only.",
+  disabled:"Unavailable for new sessions until enabled again."
+};
+function describeAssignment(select){
+  const hint=select.nextElementSibling;
+  const text=receiverHelp[select.value]||"";
+  if(hint.textContent!==text)hint.textContent=text;
+}
+const firstStamp=new Intl.DateTimeFormat("en-GB",{
+  timeZone:"Europe/London",hourCycle:"h23",hour:"2-digit",minute:"2-digit",second:"2-digit",
+  day:"2-digit",month:"2-digit",year:"2-digit"
+});
+function receiverInfo(row){
+  if(!row.unique)return "A unique USB serial is needed to remember the name, note and connection date.";
+  const parts=Object.fromEntries(firstStamp.formatToParts(new Date(row.firstSeen*1000)).map(p=>[p.type,p.value]));
+  const stamp=row.firstSeen?[parts.hour,parts.minute,parts.second].join(":")+" "+[parts.day,parts.month,parts.year].join("."):"Unknown";
+  return "First connected · "+stamp+" (UK time)"+(row.note?"\n"+row.note:"");
+}
 function showReceivers(rows){
   byId("receiverCount").textContent=rows.length+" connected";
   receiverHint.textContent=rows.length?"":"Waiting for a receiver. USB devices must be visible to Easy SDR.";
-  byId("receiverOrder").hidden=rows.length<2 || rows.every(row=>row.unique);
+  byId("receiverOrder").hidden=rows.every(row=>row.unique);
   const old=new Map([...receiverList.children].map(label=>[label.querySelector("select").dataset.receiver,label]));
   rows.forEach((row,i)=>{
     let label=old.get(row.id);
     if(!label){
-      label=document.createElement("label");
-      label.innerHTML="<span><b></b><small></small><small></small></span><select></select>";
+      label=document.createElement("div");
+      label.className="rxCard";
+      label.innerHTML='<div class="rxLine"><span><span class="rxTitle"><b></b><button type="button" class="info"></button></span><small></small><span class="rxPeers"></span><span class="rxActivity"><small></small><button type="button" class="rxStop">Stop</button></span></span><div class="rxPurpose"><select></select><p class="rxHelp" aria-live="polite"></p></div></div>';
+      bindInfo(label.querySelector(".info"));
+      if(row.unique){
+        const toggle=document.createElement("button");
+        toggle.type="button";
+        toggle.className="rxEdit";
+        toggle.title="Edit receiver name and note";
+        toggle.setAttribute("aria-expanded","false");
+        toggle.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l4 4M4 16L17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1z"/></svg>';
+        label.querySelector(".rxTitle").append(toggle);
+        const edit=document.createElement("div");
+        edit.hidden=true;
+        toggle.onclick=()=>{
+          edit.hidden=!edit.hidden;
+          toggle.setAttribute("aria-expanded",String(!edit.hidden));
+          if(!edit.hidden)edit.querySelector("input").focus();
+        };
+        edit.innerHTML='<div class="rxFields"><label>Receiver name<input data-key="alias" maxlength="40" autocomplete="off" placeholder="e.g. Loft aerial"></label><label>Note<input data-key="note" maxlength="140" autocomplete="off" placeholder="Optional"></label></div>';
+        label.append(edit);
+      }
       const select=label.querySelector("select");
       select.dataset.receiver=row.id;
-      for(const [id,name] of Object.entries({both:"TV & radio",tv:"TV only",radio:"Radio only",...services}))
-        select.add(new Option(services[id]?name+" only":name,id));
+      select.add(new Option("Automatic · all uses","both"));
+      for(const [title,roles] of receiverRoleGroups){
+        const group=document.createElement("optgroup");
+        group.label=title;
+        for(const [id,name] of Object.entries(roles))group.append(new Option(name,id));
+        select.append(group);
+      }
+      select.add(new Option("Disabled","disabled"));
+      for(const option of select.options)option.title=receiverHelp[option.value];
+      select.addEventListener("change",()=>describeAssignment(select));
       select.value=select.dataset.initial=row.role;
     }
     old.delete(row.id);
@@ -1413,24 +1497,60 @@ function showReceivers(rows){
     if(select.value===select.dataset.initial && select!==document.activeElement && select.value!==row.role)
       select.value=select.dataset.initial=row.role;
     select.setAttribute("aria-label","SDR "+(i+1)+" assignment");
+    select.nextElementSibling.id="rxHelp"+i;
+    select.setAttribute("aria-describedby","rxHelp"+i);
+    describeAssignment(select);
     const [serial,status]=label.querySelectorAll("small"),hz=row.frequencies||[];
-    label.querySelector("b").textContent="SDR "+(i+1)+" · "+row.name;
-    serial.textContent=(row.serial?"Serial "+row.serial:"No serial")+(row.unique?"":" · USB "+(i+1));
+    const inputs=label.querySelectorAll("input[data-key]");
+    for(const input of inputs){
+      const latest=row[input.dataset.key]||"";
+      if(input.dataset.initial===undefined || (input!==document.activeElement && input.value===input.dataset.initial)){
+        if(input.value!==latest) input.value=latest;
+        input.dataset.initial=latest;
+      }
+    }
+    label.querySelector("b").textContent="SDR "+(i+1)+" · "+(row.alias||row.name);
+    const info=label.querySelector(".info");
+    info.dataset.help=receiverInfo(row);
+    info.setAttribute("aria-label","SDR "+(i+1)+" connection details");
+    if(row.unique)label.querySelector(".rxEdit").setAttribute("aria-label","Edit SDR "+(i+1)+" name and note");
+    serial.textContent=(row.alias?row.name+" · ":"")+(row.serial?"Serial "+row.serial:"No serial")+(row.unique?"":" · USB "+(i+1));
     const freq=hz.length?(hz[0]/1e6).toFixed(6).replace(/0+$/,"").replace(/\.$/,"")+" MHz":"";
     status.title=hz.map(v=>(v/1e6)+" MHz").join(", ");
-    const activity=[...(row.services||[]).map(id=>services[id]),row.activity].filter(Boolean);
-    status.textContent=[...new Set([...activity,freq])].filter(Boolean).join(" · ")+(hz.length>1?" + "+(hz.length-1):"");
+    const activity=[...(row.services||[]).map(id=>id==="iptv" && row.emby?"Emby":services[id]),row.activity].filter(Boolean);
+    status.textContent=[...new Set([...activity,freq.replace(" MHz","\u00a0MHz")])].filter(Boolean).join(" · ")+(hz.length>1?" + "+(hz.length-1):"");
+    const peers=label.querySelector(".rxPeers");
+    const clients=row.clients||[];
+    const display=clients.join("\n");
+    if(peers.textContent!==display)peers.textContent=display;
+    peers.hidden=!display;
+    const stop=label.querySelector(".rxStop");
+    stop.hidden=!row.session;
+    stop.setAttribute("aria-label","Stop activity on SDR "+(i+1));
+    stop.onclick=()=>{
+      const dialog=byId("rxConfirm");
+      byId("rxTarget").textContent=label.querySelector("b").textContent;
+      byId("rxClients").textContent=display;
+      byId("rxClients").hidden=!display;
+      byId("rxImpact").textContent=[status.textContent,...(row.channels||[])].join(" · ");
+      byId("rxRelease").onclick=()=>{
+        dialog.close();
+        receiverSettings({release:row.id,session:row.session});
+      };
+      dialog.showModal();
+    };
     if(receiverList.children[i]!==label)receiverList.insertBefore(label,receiverList.children[i]||null);
   });
-  for(const removed of old.values())removed.remove();
+  for(const removed of old.values()){if(removed.contains(helpTarget))hideInfo();removed.remove()}
 }
+byId("rxCancel").onclick=()=>byId("rxConfirm").close();
 function receiverSettings(changes=null) {
   const saving=changes!==null;
   clearTimeout(receiverTimer);
   receiverRequest?.close();
   function busy(value){
     for(const id of ["saveGain","cancelGain","closeAdvanced"])byId(id).disabled=value;
-    for(const select of receiverList.querySelectorAll("select"))select.disabled=value;
+    for(const control of receiverList.querySelectorAll("select,input,.rxStop"))control.disabled=value;
   }
   busy(saving);
   if(saving)receiverError.textContent="";
@@ -1450,6 +1570,12 @@ function receiverSettings(changes=null) {
     clearTimeout(receiverTimer);
     const result=JSON.parse(e.data);
     busy(false);
+    if(changes?.release){
+      receiverRequest=null;ws.close();
+      receiverError.textContent=result.error||"";
+      receiverTimer=setTimeout(()=>receiverSettings(),result.error?2800:550);
+      return;
+    }
     if(saving||result.error){
       receiverRequest=null;ws.close();
       if(result.error){receiverError.textContent=result.error;return}
@@ -1489,8 +1615,16 @@ function finishGain(save) {
   advanced.close();
 }
 byId("saveGain").onclick=()=>{
-  const changes=[...receiverList.querySelectorAll("select")].filter(s=>s.value!==s.dataset.initial);
-  if(changes.length) receiverSettings(Object.fromEntries(changes.map(s=>[s.dataset.receiver,s.value])));
+  const changes={};
+  for(const entry of receiverList.children){
+    const select=entry.querySelector("select"),patch={};
+    if(select.value!==select.dataset.initial)patch.role=select.value;
+    for(const input of entry.querySelectorAll("input[data-key]")){
+      if(input.value.trim()!==input.dataset.initial)patch[input.dataset.key]=input.value.trim();
+    }
+    if(Object.keys(patch).length)changes[select.dataset.receiver]=patch;
+  }
+  if(Object.keys(changes).length) receiverSettings(changes);
   else finishGain(true);
 };
 byId("cancelGain").onclick=()=>finishGain(false);
@@ -1593,7 +1727,7 @@ function showInfo(button) {
   helpBox.style.left=left+"px";
   helpBox.style.top=Math.max(8,top)+"px";
 }
-for(const button of advanced.querySelectorAll(".info")) {
+function bindInfo(button) {
   button.setAttribute("aria-controls",helpBox.id);
   button.setAttribute("aria-expanded","false");
   button.setAttribute("aria-describedby",helpBox.id);
@@ -1606,6 +1740,7 @@ for(const button of advanced.querySelectorAll(".info")) {
     else showInfo(button);
   };
 }
+advanced.querySelectorAll(".info").forEach(bindInfo);
 advanced.addEventListener("pointerdown",e=>{if(!e.target.closest(".info")) hideInfo()});
 advanced.addEventListener("keydown",e=>{
   if(e.key==="Escape" && helpTarget) {e.preventDefault();hideInfo()}
@@ -1986,12 +2121,13 @@ updateVolume();
 refresh();
 
 let rowCounter=0;
-function offline(message) {
+function offline(message,state="OFFLINE") {
   recorder.finish();
   cancelTuneTimer();
   resetDab();
   if(survey) Search.stop(message);
-  help.hidden=false;
+  help.hidden=state!=="OFFLINE";
+  tvPaused=false;
   connected=false;
   tuned="";
   locked=false;
@@ -1999,25 +2135,26 @@ function offline(message) {
   gates.fill(0); confirmed.fill(0); bars.fill(0);
   clearTrace();
   corrections.fill(0);
-  badge.textContent="OFFLINE";
+  badge.textContent=state;
   byId("caption").textContent=message;
   refresh();
 }
 function receive(frame) {
   if(typeof frame==="string") {
-    if(frame==="tv:pause" || frame==="iptv:pause" || frame==="plane:pause" || frame==="boat:pause") {
+    if(frame==="spectrum:pause" || frame==="tv:pause" || frame==="iptv:pause" || frame==="plane:pause" || frame==="boat:pause") {
       if(!tvPaused) {
         recorder.finish();
         tvPaused=true;
-        const owner=frame==="boat:pause"?"Boat mode":frame==="plane:pause"?"Plane mode":frame==="iptv:pause"?"Home TV":"Freeview";
+        const owner=frame==="spectrum:pause"?"Spectrum analyser":frame==="boat:pause"?"Boat mode":frame==="plane:pause"?"Plane mode":frame==="iptv:pause"?"Home TV":"Freeview";
           if(survey) Search.stop(owner+" is using this receiver.");
         cancelTuneTimer();
         resetDab();
         flush();
         tuned="";
         help.hidden=true;
-        badge.textContent=frame==="boat:pause"?"AIS":frame==="plane:pause"?"ADS-B":"TV";
-        byId("caption").textContent="Radio paused for "+owner;
+        badge.textContent=frame==="spectrum:pause"?"RF":frame==="boat:pause"?"AIS":frame==="plane:pause"?"ADS-B":"TV";
+        byId("caption").textContent="Radio paused for "+owner+". It will resume automatically.";
+        refresh();
       }
       return;
     }
@@ -2027,6 +2164,7 @@ function receive(frame) {
       lastPacket=performance.now();
       badge.textContent="TUNING";
       byId("caption").textContent="Returning to radio…";
+      refresh();
       return;
     }
     if(frame.startsWith("gain:")) {gainReport(JSON.parse(frame.slice(5)));return}
@@ -2096,7 +2234,7 @@ function receive(frame) {
     if(parallel) recorder.parallel(bank.channels,parallel,frame,slots,gates,t<skipUntil?skipChannel:0);
     else recorder.push(bank.channels[selected-1],digital?dabInfo?.playing:0,recordable?pcm:null);
   }
-  if(player && audio.state==="running") player.port.postMessage(!muted && volume.valueAsNumber && byId("clipAudio")?.paused!==false?pcm:null);
+  if(player && audio.state==="running") player.port.postMessage(monitorLevel() && byId("clipAudio")?.paused!==false?pcm:null);
   if(decoded) dabStarted=true;
   const text=mode==="RF" ? "RF signal only · No audio" :
     digital && dabInfo?.error ? "DAB decoder unavailable" :
@@ -2150,13 +2288,14 @@ function setPower(on){
 function updatePower(){
   recorder.power(powered);
   radioPanel.classList.toggle("poweredOff",!powered);
-  const label=powered?"Power off and release this receiver":"Power on";
   for(const button of document.querySelectorAll(".powerKey")){
+    const on=powered || button.id==="tvPower";
+    const label=on?"Power off and release this receiver":"Power on";
     button.setAttribute("aria-label",label);
     button.title=label;
-    button.setAttribute("aria-pressed",String(powered));
+    button.setAttribute("aria-pressed",String(on));
   }
-  if(byId("openTV")) byId("openTV").disabled=!powered;
+
   for(const control of radioPanel.querySelectorAll(":scope > :not(header,footer,.screen,.sr-only),.screen > :not(#standby),footer > :not(#openAdvanced)")){
     control.inert=!powered;
   }
@@ -2189,8 +2328,11 @@ function connect() {
   ws.onmessage=event=>{if(ws===socket) receive(event.data)};
   ws.onclose=event=>{
     if(ws!==socket || !powered) return;
+    if(event.code===4001){setPower(false);return}
     gainSteps=[];appliedGain=null;renderGain();
-    offline(event.code===1013 ? event.reason :
+    if(event.code===1013 && /^(All radio receivers|No SDR assigned)/.test(event.reason))
+      offline(event.reason,event.reason.startsWith("All")?"BUSY":"UNASSIGNED");
+    else offline(event.code===1013 ? event.reason :
       streamHost===location.host ? "Reconnecting to the scanner…" : "Start the receiver helper on this computer.");
     reconnectTimer=setTimeout(connect,2000);
   };
@@ -2319,7 +2461,7 @@ connectLibrary();
   const password=byId("homePass"), user=byId("homeUser"), reveal=byId("revealHome");
   const edit=byId("editHome"), save=byId("saveHome"), rtsp=byId("rtspEnabled");
   const keys=byId("privateLinks"), list=byId("homePlaylist"), groups=byId("rtspGroup");
-  const channels=byId("rtspChannel"), note=byId("copyStatus"), fallback=byId("stationFallback");
+  const channels=byId("rtspChannel"), note=byId("homeCopyStatus"), fallback=byId("stationFallback");
   let state, connection, poll, links=[], editingLogin=false;
   function hidePassword(){
     password.type="password";
@@ -2352,7 +2494,8 @@ connectLibrary();
     channels.replaceChildren(...links.filter(item=>item[1]===groups.value)
       .map(([id,,name])=>new Option(name,id)));
     if([...channels.options].some(o=>o.value===current)) channels.value=current;
-    byId("copyStation").disabled=!channels.options.length;
+    byId("copyBrowser").disabled=byId("copyRemote").disabled=byId("copyStation").disabled=!channels.options.length;
+    fallback.value="";
     note.textContent="";
     fallback.hidden=true;
   }
@@ -2377,8 +2520,36 @@ connectLibrary();
   channels.onchange=keys.onchange=updateLink;
   byId("copyStation").onclick=()=>{
     const entry=links.find(item=>String(item[0])===channels.value);
-    if(entry) copy("rtsp://"+state.host+":"+state.rtspPort+"/live/"+entry[0]+(keys.checked?"/"+entry[3]:""),fallback);
+    if(entry) copy("rtsp://"+location.hostname+":"+state.rtspPort+"/live/"+entry[0]+(keys.checked?"/"+entry[3]:""),fallback);
   };
+  const remote=byId("copyRemote"),browserLink=byId("copyBrowser"),refresh=byId("refreshRemote");
+  async function remoteAction(reset,browser=false){
+    if(reset && !window.confirm("Refresh all remote tokens? This stops remote playback and invalidates all browser and VLC links. Local RTSP and Emby will keep working.")) return;
+    const ws=connection,channel=channels.value;
+    browserLink.disabled=remote.disabled=refresh.disabled=true;
+    updateLink();
+    try{
+      const response=await fetch(reset?"/account/refresh-links":"/account/remote-link",{
+        method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",redirect:"error",
+        body:JSON.stringify(reset?{confirm:true}:{channel:Number(channel)})
+      });
+      const {message}=await response.json();
+      if(ws!==connection) return;
+      if(!response.ok || reset) note.textContent=message||"Please sign in again.";
+      else if(channel===channels.value && !remote.hidden && message.startsWith("https://")){
+        await copy(message,fallback);
+        if(fallback.hidden) note.textContent=browser?"Browser link copied.":"Remote HTTPS link copied for VLC.";
+      }
+    }catch{
+      if(ws===connection) note.textContent="Could not confirm the remote link request. Try again.";
+    }finally{
+      refresh.disabled=false;
+      browserLink.disabled=remote.disabled=!channels.options.length;
+    }
+  }
+  remote.onclick=()=>remoteAction(false);
+  browserLink.onclick=()=>remoteAction(false,true);
+  refresh.onclick=()=>remoteAction(true);
   byId("copyPlaylist").onclick=()=>copy(list.value,list);
   byId("copyGuideURL").onclick=()=>copy(state.url+"/tv.xml",fallback);
   byId("saveEmbyIP").onclick=()=>{
@@ -2390,6 +2561,7 @@ connectLibrary();
   rtsp.onchange=()=>change(rtsp.checked?"rtspOn":"rtspOff");
   byId("openHomeTV").onclick=()=>{
     panel.showModal();
+    panel.querySelector(".prefsScroll").scrollTop=0;
     status.textContent="Checking receiver…";
     toggle.disabled=true;
     const ws=connection=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+streamHost+"/home-tv");
@@ -2421,7 +2593,7 @@ connectLibrary();
         byId("embyIP").value=m.emby||"";
         byId("embyResult").textContent=m.embySaved?"Address saved":"";
       }
-      if(!state) byId("homeAccount").open=true;
+
       if(!state || state.username!==m.username || state.password!==m.password || m.saved){
         state=m;
         editing(false);
@@ -2431,6 +2603,9 @@ connectLibrary();
       byId("homeLogin").hidden=!m.enabled;
       byId("homeURL").value=m.url;
       byId("tvAccess").textContent=(m.recent||[]).slice(-1)[0]||"No remote requests since startup.";
+      if("remoteLinks" in m || m.rtsp===false){
+        browserLink.hidden=remote.hidden=refresh.hidden=!m.remoteLinks || !m.rtsp;
+      }
       rtsp.checked=m.rtsp;
       byId("rtspOptions").hidden=!m.rtsp;
       if(changed){
@@ -2467,6 +2642,10 @@ connectLibrary();
     editing(false);
   };
 })();
+// Reuse each dialog's normal cancel action, including its in-flight save guard.
+for(const close of document.querySelectorAll(".prefsClose[data-dismiss]")){
+  close.onclick=()=>byId(close.dataset.dismiss).click();
+}
 if(location.hash==="#streaming"){
   byId("openAdvanced").click();
   byId("openHomeTV").click();

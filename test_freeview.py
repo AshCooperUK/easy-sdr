@@ -153,6 +153,137 @@ class TestGuide(unittest.TestCase):
             self.assertFalse(restored.snapshot(946686600))
 
 
+class TestFreeviewScan(unittest.TestCase):
+    def setUp(self):
+        self.stop = threading.Event()
+        self.api = MagicMock()
+        self.api.version.return_value = '0.1.0'
+        self.api.SDRNativeError = OSError
+        self.devices = []
+        def open_device(index):
+            self.assertEqual(index, 3)
+            d = MagicMock()
+            d.__enter__.return_value = d
+            d.profile.demod_family = self.api.DemodFamily.RTL2832
+            d.profile.tuner_family = self.api.TunerFamily.R820T_FAMILY
+            d.wait_lock.return_value = 11
+            d.demod_read.return_value = bytes([0])
+            q = d.signal_quality.return_value
+            q.fsm_stage,q.strength_percent,q.snr_db,q.ber = 11,97,20,19000
+            self.devices.append(d)
+            return d
+        self.api.Device.open.side_effect = open_device
+        self.enterContext(patch.dict(sys.modules,sdrnative=self.api))
+        self.read = self.enterContext(patch('freeview.inspect_mux'))
+        self.report = Mock()
+
+    def directory(self, sid):
+        d = Directory()
+        d.ts = 1
+        d.names[1,sid] = 'Service '+str(sid)
+        d.video.add(sid)
+        d.numbers[1,sid] = sid
+        return d
+
+    def run_scan(self, n=1, saved=()):
+        import freeview
+        with patch('freeview.FREQUENCIES',FREQUENCIES[:n]):
+            return freeview.scan(self.stop,self.report,3,saved)
+
+    def test_overloaded_then_weak(self):
+        self.read.side_effect = [Directory(),self.directory(1),self.directory(2),Directory()]
+        result = self.run_scan(2)
+        self.assertEqual([x['number'] for x in result],[1,2])
+        self.assertEqual(len(self.devices),2)
+        self.devices[0].__exit__.assert_called_once()
+        self.devices[1].dvbt_start.assert_called_once_with(FREQUENCIES[1],8000000)
+        self.report.assert_called_with(2,2)
+
+    def test_gain_write_error_preserves_standard_services(self):
+        def read(device,*args):
+            device.i2c_write_reg.side_effect = OSError('USB')
+            return self.directory(3)
+        self.read.side_effect = read
+        with self.assertLogs(level='WARNING'):
+            self.assertEqual(self.run_scan()[0]['number'],3)
+
+    def test_unsupported_hardware_and_duplicate_services(self):
+        self.read.side_effect = [self.directory(1),self.directory(1)]
+        self.api.version.return_value = 'other'
+        self.assertEqual(len(self.run_scan()),1)
+        self.devices[0].i2c_write_reg.assert_not_called()
+        self.api.version.return_value = '0.1.0'
+        self.read.side_effect = [self.directory(1),self.directory(1)]
+        self.assertEqual(len(self.run_scan()),1)
+
+    def test_cancel_prevents_retry(self):
+        def cancel(*args):
+            self.stop.set()
+            return Directory()
+        self.read.side_effect = cancel
+        self.assertEqual(self.run_scan(2),[])
+        self.devices[0].i2c_write_reg.assert_not_called()
+
+    def test_retry_on_saved_frequency_with_missing_number(self):
+        d = self.directory(5)
+        d.numbers.clear()
+        self.read.return_value = d
+        with patch('freeview.tune',return_value=False):
+            result = self.run_scan(2,[dict(hz=FREQUENCIES[1],sid=5,number=102)])
+        self.assertEqual(result[0]['number'],102)
+        self.read.assert_called_once()
+
+
+class TestRegionalFreeview(unittest.TestCase):
+    def test_region_priorities_alternates_and_moving(self):
+        from freeview import regional_channels
+        east,west = 554000000,626000000
+        rows = [dict(hz=west,number=1,sid=111,name='BBC One West'),
+                dict(hz=east,number=1,sid=222,name='BBC One East'),
+                dict(hz=west,number=800,sid=333,name='Other')]
+        plan = {east:(.9,'East',None),west:(.3,'West',None)}
+        local = regional_channels(rows,plan)
+        self.assertEqual([(c['number'],c['sid']) for c in local],[(1,222),(800,333),(801,111)])
+        moved = regional_channels(local,{west:(.8,'West',None)})
+        self.assertEqual(moved[0]['sid'],111)
+        self.assertEqual(moved[-1]['sid'],222)
+
+    def test_ofcom_postcode_plan_and_offline_fallback(self):
+        from freeview import regional_plan
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(regional_plan(root),{})
+            location = root/'receiver-location.json'
+            location.write_text('[52.92, 1.26]')
+            plan = regional_plan(root)
+            self.assertEqual(plan[554000000][1],'East')
+            self.assertEqual(plan[602000000][2],'Anglia East')
+            location.write_text('null')
+            self.assertEqual(regional_plan(root),{})
+
+    def test_guide_excludes_wrong_region_transport(self):
+        g = Guide([dict(sid=4167,transport_id=2)])
+        g.feed(packet(18,TestGuide().event(b'Wrong region')))
+        self.assertFalse(g.pages)
+        g.transports[4167] = 1
+        g.feed(packet(18,TestGuide().event(b'Local news')))
+        self.assertTrue(g.pages)
+
+    def test_live_meter_accumulates_faults_and_forgets_stale_windows(self):
+        from freeview import TVMeter
+        readings = []
+        meter = TVMeter(readings.append)
+        meter.tuned = dict(rf=96,snr=20)
+        meter.add(meter.deadline-.5,1000,25,False)
+        self.assertEqual(readings,[])
+        meter.add(meter.deadline,1000,0,True)
+        self.assertEqual(readings[-1],dict(rf=96,snr=20,total=2000,bad=25,gap=True))
+        meter.add(meter.deadline,2000,0,False)
+        self.assertEqual(readings[-1],dict(rf=96,snr=20,total=2000,bad=0,gap=False))
+        meter.add(meter.deadline,0,0,False)
+        self.assertEqual(readings[-1]['total'],0)
+
+
 class TestTelevision(unittest.TestCase):
     def test_tv_shortcuts_follow_services_after_rescan(self):
         with tempfile.TemporaryDirectory() as d:

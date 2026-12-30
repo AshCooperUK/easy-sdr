@@ -111,6 +111,44 @@ def _text(draw, text, y, size, width, colour, x):
     draw.text((x,y),text,fill=colour,font=font,anchor='mm')
 
 
+@lru_cache(maxsize=12)
+def busy_card(rows,tv,page):
+    """Small display-only snapshot. Never include serial numbers, notes or credentials."""
+    width,height = (1024,576) if tv else (960,540)
+    image = Image.new('RGB',(width,height),'#0b1b24')
+    d = ImageDraw.Draw(image)
+    mint,white,dim = '#86ebc5','#eff9fb','#b2cbd5'
+    def label(x,y,text,px,colour):
+        text = ' '.join(text.split())[:110]
+        font = ImageFont.truetype(BytesIO(FONT),px)
+        if font.getlength(text)>width-2*x:
+            while text and font.getlength(text+'…')>width-2*x:
+                text = text[:-1]
+            text+='…'
+        d.text((x,y),text,font=font,anchor='lm',fill=colour)
+    d.rounded_rectangle((28,22,width-29,height-23),22,fill='#132d38',outline='#345360',width=2)
+    label(60,59,'EASY SDR   /   RECEIVERS',18,mint)
+    d.ellipse((width-165,51,width-149,67),fill='#ffcd73')
+    if len(rows)>3:
+        _text(d,str(page+1)+' / '+str((len(rows)+2)//3),59,19,80,'#ffcd73',width-103)
+    else:
+        _text(d,'BUSY',59,19,80,'#ffcd73',width-103)
+    waiting = not rows or any(detail.startswith(('Idle','Reserved','Disabled')) for _,detail in rows)
+    heading = ('Waiting for a TV receiver' if tv else 'Waiting for a radio receiver') if waiting else 'All SDRs are in use'
+    label(60,109,heading,37,white)
+    visible = rows[page*3:page*3+3]
+    for j,(name,detail) in enumerate(visible):
+        y = 150+((3-len(visible))*50)+j*100
+        d.rounded_rectangle((58,y,width-58,y+87),12,fill='#0b222b')
+        d.rounded_rectangle((58,y+12,62,y+75),2,fill=mint)
+        label(82,y+28,name,24,white)
+        label(82,y+60,detail,20,dim)
+    label(60,height-62,'Your channel will start automatically.',22,mint)
+    out = BytesIO()
+    image.save(out,format='PNG',compress_level=1)
+    return out.getvalue()
+
+
 def _title(draw, text, y, size, width, colour, x):
     """Wrap long labels near their midpoint before fitting each line."""
     text = ' '.join(text.split())

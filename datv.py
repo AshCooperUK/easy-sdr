@@ -105,7 +105,6 @@ def receiver(device_index=0):
     from rtlsdr import RtlSdr
     with contextlib.closing(RtlSdr(device_index=device_index)) as dev:
         dev.sample_rate = SAMPLE_RATE
-        dev.gain = 'auto'
         yield dev
 
 
@@ -118,6 +117,29 @@ def capture(dev,blocks,stop):
     return data
 
 
+def settle(dev,stop):
+    """Check the ADC before both discovery and playback, per frequency."""
+    dev.gain = 'auto'
+    gains = sorted(set(getattr(dev,'valid_gains_db',[]) or []))
+    steps = list(dict.fromkeys(min(gains,key=lambda g:abs(g-t)) for t in (40,30,20,10,0))) if gains else []
+    for gain in [None,*steps]:
+        if stop.is_set():
+            return bytearray()
+        if gain is not None:
+            dev.gain = gain
+        capture(dev,3,stop)
+        sample = capture(dev,3,stop)
+        if not sample or stop.is_set():
+            return bytearray()
+        a = np.frombuffer(sample,dtype=np.uint8)
+        if np.mean((a==0)|(a==255)) <= .0005:
+            if gain is not None:
+                logging.info('Amateur TV %d Hz overload cleared at %.1f dB',dev.center_freq,gain)
+            return sample
+    logging.warning('Amateur TV %d Hz still clipping',dev.center_freq)
+    return sample
+
+
 def scan(stop,progress,device_index=0):
     command(333000,'1/2')  # Verify the optional worker before opening USB.
     found = []
@@ -127,8 +149,7 @@ def scan(stop,progress,device_index=0):
                 break
             progress(n,hz,len(found))
             dev.center_freq = hz
-            capture(dev,3,stop)  # Flush the previous frequency and settle AGC.
-            sample = capture(dev,3,stop)
+            sample = settle(dev,stop)
             if stop.is_set():
                 break
             rates = candidates(sample)
@@ -154,7 +175,7 @@ def play(item,stop,send,device_index=0):
     encoder = freeview.command(freeview.ffmpeg(),item['sid'])
     with receiver(device_index) as dev, contextlib.ExitStack() as stack:
         dev.center_freq = item['hz']
-        capture(dev,3,stop)
+        settle(dev,stop)
         if stop.is_set():
             return
         demod = stack.enter_context(subprocess.Popen(decoder,stdin=subprocess.PIPE,**options))

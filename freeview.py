@@ -1,5 +1,8 @@
 """UK DVB-T through the RTL2832U's transport stream mode, using the same USB driver."""
 import contextlib
+from functools import lru_cache
+import math
+from pathlib import Path
 import json
 import logging
 import re
@@ -254,6 +257,7 @@ class Guide(Directory):
         super().__init__()
         self.path = path
         self.sids = {c['sid'] for c in channels}
+        self.transports = {c['sid']:c.get('transport_id') for c in channels}
         self.pages = {}
         self.previous = {}
         self.cached = {}
@@ -288,7 +292,7 @@ class Guide(Directory):
         if len(b)<18 or b[0] not in (0x4e,0x4f,0x50,0x51,0x60,0x61) or not b[5]&1:
             return
         sid = word(b,3)
-        if sid not in self.sids:
+        if sid not in self.sids or self.transports.get(sid) not in (None,word(b,8)):
             return
         key = (sid,b[0],b[6])
         if self.pages.get(key,(None,))[0]==b[-4:] or not valid_crc(b):
@@ -400,36 +404,40 @@ def refresh_guide(data, interrupted, seconds=40, device_index=0):
     channels = load_channels(data/'freeview.json')
     if not channels or interrupted():
         return False
-    from sdrnative import Device, SDRNativeError
+    from sdrnative import SDRNativeError
+    class Stop:
+        is_set = staticmethod(interrupted)
     path = data/'freeview-guide.json'
     received = False
-    with Device.open(device_index) as device:
-        for i,hz in enumerate(dict.fromkeys(c['hz'] for c in channels)):
-            if interrupted():
-                return False
-            guide = Guide(channels,path)
-            try:
-                if hasattr(interrupted,'report'):
-                    interrupted.report(hz)
-                if not tune(device,hz,i==0,1000):
-                    continue
+    for hz in dict.fromkeys(c['hz'] for c in channels):
+        if interrupted():
+            return False
+        guide = Guide(channels,path)
+        try:
+            if hasattr(interrupted,'report'):
+                interrupted.report(hz)
+            with tv_receiver(hz,Stop(),Reception(data,hz),device_index) as device:
                 deadline = time.monotonic()+seconds
                 while not interrupted() and time.monotonic()<deadline:
                     block = device.read(188*1024,timeout_ms=350)
                     if block:
                         guide.feed(block)
-            except SDRNativeError:
-                continue
-            finally:
-                if guide.pages:
-                    guide.save(time.time())
-                    received = True
+        except (SDRNativeError,RuntimeError):
+            continue
+        finally:
+            if guide.pages:
+                guide.save(time.time())
+                received = True
     return received and not interrupted()
 
 
 def tune(device, hz, first, timeout=1800):
-    from sdrnative import SDRNativeError
     (device.dvbt_start if first else device.dvbt_tune)(hz,8_000_000)
+    return wait_tv_lock(device, timeout)
+
+
+def wait_tv_lock(device, timeout):
+    from sdrnative import SDRNativeError
     try:
         return device.wait_lock(timeout)==11
     except SDRNativeError as e:
@@ -448,30 +456,159 @@ def inspect_mux(device, stop, seconds=3.6):
     return directory
 
 
-def scan(stop, report, device_index=0):
-    from sdrnative import Device
+def supports_tv_gain(device):
+    from sdrnative import TunerFamily, DemodFamily, version
+    return (device.profile.demod_family==DemodFamily.RTL2832
+            and device.profile.tuner_family==TunerFamily.R820T_FAMILY
+            and version()=='0.1.0')
+
+
+def regional_plan(data):
+    """Rank UK DVB-T multiplexes locally. No postcode or coordinates leave the receiver."""
+    if data is None:
+        return {}
+    try:
+        lat,lon = json.loads((data/'receiver-location.json').read_bytes())
+        if not (49<=lat<=61 and -9<=lon<=2.5):
+            return {}
+        return _nearby_tv(lat,lon)
+    except (OSError,ValueError,TypeError,KeyError):
+        return {}
+
+
+@lru_cache(maxsize=8)
+def _nearby_tv(lat,lon):
+    # Ofcom PSB1, PSB2, COM4-6 and local TV. Distance and ERP are
+    # tie-breakers for received services, never proof of actual coverage.
+    sites = json.loads(Path(__file__).with_name('freeview-regions.json').read_bytes())['sites']
+    results = {}
+    for y,x,bbc,itv,muxes in sites:
+        km = 111*math.hypot(y-lat,(x-lon)*math.cos(math.radians(lat)))
+        if km>135:
+            continue
+        for i,mux in enumerate(muxes):
+            if not mux:
+                continue
+            channel,kw = mux
+            hz = (channel*8+306)*1000000
+            score = (kw**.33)/(km+2)
+            if hz in FREQUENCIES and score>results.get(hz,(0,))[0]:
+                results[hz] = (score,bbc if i==0 else None,itv if i==1 else None)
+    return dict(sorted(results.items(),key=lambda x:-x[1][0]))
+
+
+def regional_channels(rows,plan):
+    """Keep station IDs attached to guide entries when resolving LCN collisions."""
+    def priority(row):
+        score,bbc,itv = plan.get(row['hz'],(0,None,None))
+        number = row.get('broadcast_number',row.get('number'))
+        if number in (1,3):
+            region = bbc if number==1 else itv
+            field = 1 if number==1 else 2
+            preferred = next((v[field] for v in plan.values() if v[field]),None)
+            return (int(bool(region and region==preferred)),score)
+        return (0,score)
+
+    used,by_id,extra = set(),{},[]
+    for original in sorted(rows,key=priority,reverse=True):
+        if original['sid'] in by_id:
+            continue
+        row = dict(original)
+        by_id[row['sid']] = row
+        number = row.pop('broadcast_number',row.get('number'))
+        if type(number) is int and number>0 and number not in used:
+            row['number'] = number
+            used.add(number)
+        else:
+            row['broadcast_number'] = number
+            extra.append(row)
+    slot = 800
+    for row in extra:
+        while slot in used:
+            slot += 1
+        row['number'] = slot
+        used.add(slot)
+    return sorted(by_id.values(),key=lambda r:r['number'])
+
+
+def scan(stop, report, device_index=0, saved=(), data=None):
+    from sdrnative import Device, DemodFamily, SDRNativeError
     numbers, found = {}, {}
-    with Device.open(device_index) as device:
-        for index,hz in enumerate(FREQUENCIES):
+    plan = regional_plan(data)
+    local = set(list(plan)[:10])
+    previous = {(c['hz'],c['sid']):c.get('broadcast_number',c.get('number')) for c in saved}
+    known = {hz for hz,_ in previous}
+    marginal = set()
+
+    def collect(device, hz, step, profile):
+        directory = inspect_mux(device,stop,5.5)
+        if stop.is_set():
+            return False
+        quality = device.signal_quality()
+        numbers.update(directory.numbers)
+        services = directory.services(hz)
+        if services and quality.ber:
+            marginal.add(hz)
+        elif services and quality.ber==0:
+            marginal.discard(hz)
+        for item in services:
+            item['transport_id'] = directory.ts
+            # Keep good tables from either gain and prefer the best transmitter.
+            key = (directory.ts,item['sid'])
+            score = quality.snr_db or 0
+            if key not in found or score>found[key][0]:
+                found[key] = (score,item)
+        report(step,len(found))
+        logging.info('Freeview scan %d Hz %s: %d services, SNR %s, BER %s',
+                     hz,profile,len(services),quality.snr_db,quality.ber)
+        return (not services or quality.fsm_stage!=11 or
+                ((quality.strength_percent or 0)>=90 and
+                 (quality.ber or (quality.snr_db or 0)<25)))
+
+    with contextlib.ExitStack() as stack:
+        device = None
+        for step,hz in enumerate(FREQUENCIES,1):
             if stop.is_set():
                 break
-            report(index+1,len(found))
-            if not tune(device,hz,index==0):
+            report(step,len(found))
+            first = device is None
+            if first:
+                device = stack.enter_context(Device.open(device_index))
+            locked = tune(device,hz,first,4000 if hz in known or hz in local else 1800)
+            if stop.is_set():
+                break
+            if locked:
+                if device.profile.demod_family==DemodFamily.RTL2832:
+                    with contextlib.suppress(SDRNativeError):
+                        enable_tv_agc(device)
+                retry = collect(device,hz,step,AUTO)
+            else:
+                retry = hz in known or hz in local
+            if not retry or stop.is_set() or not supports_tv_gain(device):
                 continue
-            quality = device.signal_quality()
-            directory = inspect_mux(device,stop,5.5)
-            numbers.update(directory.numbers)
-            for item in directory.services(hz):
-                # A second transmitter may carry the same service.
-                key = (directory.ts,item['sid'])
-                score = quality.snr_db or 0
-                if key not in found or score>found[key][0]:
-                    found[key] = (score,item)
+            # Strong RF can lock while corrupting every service table. Reacquire
+            # with reduced gain, then reopen before the next (possibly weak) mux.
+            try:
+                reduce_front_end_gain(device)
+                if wait_tv_lock(device,3000) and not stop.is_set():
+                    collect(device,hz,step,LOW)
+            except SDRNativeError as exc:
+                logging.warning('Freeview gain retry failed at %d Hz: %s',hz,exc)
+            finally:
+                stack.close()
+                device = None
     channels = []
     for key,(_,item) in found.items():
-        item['number'] = numbers.get(key)
+        item['number'] = item.get('number') or numbers.get(key) or previous.get((item['hz'],item['sid']))
         channels.append(item)
-    return sorted(channels,key=lambda c:(c['number'] or 10000,c['name'].casefold()))
+    if not channels or stop.is_set():
+        return []
+    # Preserve previously tuned multiplexes during temporary reception loss.
+    # A channel that moved to another frequency must never appear twice.
+    received = {c['hz'] for c in channels}
+    ids = {c['sid'] for c in channels}
+    channels.extend(c for c in saved if (c['hz'] not in received or c['hz'] in marginal) and c['sid'] not in ids)
+    return regional_channels(channels,plan)
 
 
 def ffmpeg():
@@ -570,7 +707,7 @@ def clean_reception(sample):
 
 @contextlib.contextmanager
 def tv_receiver(hz, stop, monitor=None, device_index=0):
-    from sdrnative import Device, TunerFamily, DemodFamily, SDRNativeError, version
+    from sdrnative import Device, DemodFamily, SDRNativeError
     with contextlib.ExitStack() as stack:
         def open_tuner():
             dev = stack.enter_context(Device.open(device_index))
@@ -584,8 +721,14 @@ def tv_receiver(hz, stop, monitor=None, device_index=0):
             profile = device.profile
             if profile.demod_family==DemodFamily.RTL2832 and not stop.is_set():
                 enable_tv_agc(device)
-                if profile.tuner_family==TunerFamily.R820T_FAMILY and version()=='0.1.0':
-                    if monitor is not None and monitor.preferred==AUTO:
+                if supports_tv_gain(device):
+                    q = device.signal_quality()
+                    if q.strength_percent==0 and q.fsm_stage==11:
+                        # Very weak QPSK can still lock with an indicated 0%.
+                        # Attenuation here would lose the multiplex entirely.
+                        if monitor is not None:
+                            monitor.profile = None
+                    elif monitor is not None and monitor.preferred==AUTO:
                         monitor.switched(AUTO)
                     else:
                         reduce_front_end_gain(device)
@@ -629,7 +772,28 @@ def command(exe, sid):
         '-frag_duration','200000','-f','mp4','pipe:1']
 
 
-def monitored_blocks(dev,stop,monitor):
+class TVMeter:
+    """Measure the validated share of incoming transport bytes without USB polling."""
+    def __init__(self,report):
+        self.report = report
+        self.tuned = {}
+        self.reset()
+
+    def reset(self):
+        self.deadline = time.monotonic()+1
+        self.total = self.bad = 0
+        self.gap = False
+
+    def add(self,now,total,errors,gap):
+        self.total += total
+        self.bad += errors
+        self.gap |= gap
+        if now>=self.deadline:
+            self.report(dict(self.tuned,total=self.total,bad=self.bad,gap=self.gap))
+            self.reset()
+
+
+def monitored_blocks(dev,stop,monitor,meter=None):
     """Never issue tuner commands during asynchronous USB transfers."""
     from sdrnative import AsyncConfig, SDRNativeError
     while not stop.is_set():
@@ -641,6 +805,7 @@ def monitored_blocks(dev,stop,monitor):
                 packet = stream.read()
                 total = errors = 0
                 gap = False
+                clean = None
                 if packet:
                     seq = packet.sequence
                     gap = previous is not None and seq not in (previous,(previous+1)%(1<<64))
@@ -651,9 +816,12 @@ def monitored_blocks(dev,stop,monitor):
                     clean = transport.feed(packet.data)
                     total = size-len(transport.tail)
                     errors = total-len(clean)
-                    if clean:
-                        yield clean
-                target = monitor.observe(time.monotonic(),total,errors,gap)
+                now = time.monotonic()
+                if meter:
+                    meter.add(now,total,errors,gap)
+                if clean:
+                    yield clean
+                target = monitor.observe(now,total,errors,gap)
                 if target or stop.is_set():
                     break
         if not target or stop.is_set():
@@ -676,9 +844,12 @@ def live_blocks(item,stop,report,data=None):
         if stop.is_set():
             yield ()
             return
+        meter = TVMeter(report)
         with contextlib.suppress(SDRNativeError):
-            report(dev.signal_quality().strength_percent)
-        blocks = monitored_blocks(dev,stop,monitor)
+            q = dev.signal_quality()
+            if q.fsm_stage==11:
+                meter.tuned = dict(rf=q.strength_percent,snr=q.snr_db)
+        blocks = monitored_blocks(dev,stop,monitor,meter)
         with contextlib.closing(blocks):
             yield blocks
 
@@ -775,10 +946,11 @@ def load_channels(path):
     try:
         items = json.loads(path.read_text(encoding='utf8'))
         if isinstance(items,list):
-            return [item for item in items if isinstance(item,dict)
+            rows = [item for item in items if isinstance(item,dict)
                     and type(item.get('hz')) is int and item['hz'] in FREQUENCIES
                     and type(item.get('sid')) is int and 0<item['sid']<=65535
                     and isinstance(item.get('name'),str)]
+            return regional_channels(rows,regional_plan(path.parent)) if any('broadcast_number' in c for c in rows) else rows
     except (OSError,ValueError):
         pass
     return []
@@ -809,6 +981,14 @@ def save_favourite(path, channels, slot, sid):
     return slots
 
 
+class ReceiverBusy(RuntimeError):
+    pass
+
+
+class ReceiverStopped(RuntimeError):
+    pass
+
+
 def session(socket, path, hub=None):
     """A channel change joins this browser's previous worker."""
     from websockets.exceptions import ConnectionClosed
@@ -824,7 +1004,8 @@ def session(socket, path, hub=None):
         socket.send(json.dumps(fields))
 
     def work(action, index, serial):
-        ownership = hub.exclusive if hub else contextlib.nullcontext
+        kind = 'datv' if action.startswith('datv') else 'tv'
+        ownership = (lambda:hub.exclusive(stop,kind)) if hub else contextlib.nullcontext
         try:
             if action in ('datvList','datvScan','datvPlay'):
                 import datv
@@ -849,10 +1030,12 @@ def session(socket, path, hub=None):
                 def progress(n,count):
                     if hub and tuner is not None:
                         hub.device(tuner).scan_hz = FREQUENCIES[n-1]
-                    send(serial=serial,step=n,total=len(FREQUENCIES),found=count)
+                    send(serial=serial,step=n,total=len(FREQUENCIES),hz=FREQUENCIES[n-1],found=count)
                 with ownership() as tuner:
-                    result = scan(stop,progress,tuner or 0)
+                    result = scan(stop,progress,tuner or 0,channels,path.parent)
                 if stop.is_set():
+                    if getattr(stop,'released',False):
+                        send(serial=serial,released=True)
                     return
                 if not result:
                     send(serial=serial,error='No TV channels found. Check the aerial and try again.')
@@ -864,17 +1047,39 @@ def session(socket, path, hub=None):
                 channels[:] = result
                 send(serial=serial,channels=result)
             else:
-                send(serial=serial,playing=index)
                 guide = Guide(channels,guide_path)
                 if hub:
                     guide.path = None  # The shared capture writes the cache.
-                play(channels[index],stop,socket.send,
-                     lambda strength: send(serial=serial,strength=strength),
-                     guide,lambda guide: send(serial=serial,guide=guide),hub)
+                started = False
+                def video(data):
+                    nonlocal started
+                    if not started:
+                        send(serial=serial,playing=index)
+                        started = True
+                    socket.send(data)
+                while not stop.is_set():
+                    try:
+                        play(channels[index],stop,video,
+                             lambda strength: send(serial=serial,strength=strength),
+                             guide,lambda guide: send(serial=serial,guide=guide),hub)
+                        break
+                    except ReceiverBusy:
+                        if hub.closed or stop.is_set():
+                            return
+                        started = False
+                        send(serial=serial,waiting=hub.busy_rows())
+                        stop.wait(.4)
+            if getattr(stop,'released',False):
+                send(serial=serial,released=True)
+        except ReceiverStopped:
+            send(serial=serial,released=True)
         except ConnectionClosed:
             pass
         except Exception as error:
             if stop.is_set():
+                if getattr(stop,'released',False):
+                    with contextlib.suppress(ConnectionClosed):
+                        send(serial=serial,released=True)
                 return
             if hub and hub.closed:
                 socket.close(1001,'Streaming settings changed')
@@ -922,7 +1127,8 @@ def session(socket, path, hub=None):
             if action=='stop':
                 send(serial=serial,channels=channels)
                 continue
-            stop.clear()
+            stop = threading.Event()
+            stop.client_ip = getattr(socket,'client_ip','')
             worker = threading.Thread(target=work,args=(action,index,serial),daemon=True)
             worker.start()
     finally:

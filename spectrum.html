@@ -1,0 +1,209 @@
+<style>
+html:has(#scope[open]),body:has(#scope[open]){overflow:hidden}
+#scope .sSide::-webkit-scrollbar{display:none}
+#openSpectrum{display:none;flex:none;width:36px;min-height:34px;padding:0;place-items:center;color:var(--action);margin-left:auto;box-shadow:none;border-radius:9px}
+#openSpectrum svg{width:22px;height:22px}
+@media(min-width:768px) and (min-height:550px){
+ #openSpectrum:not([hidden]){display:grid}
+ #openSpectrum:not([hidden])+#openBoat{margin-left:0}
+}
+#openSpectrum svg,#scope svg{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+#scope{--mint:#71f2d1;--line:#2b4452;--quiet:#a8c0cc;--gold:#ffdc6c;color-scheme:dark;color:#ecf6fa;background:#101f29;
+ font:500 14px/1.35 system-ui,sans-serif;text-align:left;position:fixed;inset:0;border:0;border-radius:0;width:100%;max-width:none;height:100dvh;max-height:none;margin:0;padding:0;overflow:hidden}
+#scope[open]{display:flex;flex-direction:column}
+#scope *{box-sizing:border-box}
+#scope [hidden]{display:none!important}
+#scope :is(input,button,select){border:1px solid #395663;border-radius:9px;background:#1b303d;color:inherit;font:600 14px system-ui;min-height:40px;min-width:0;padding:0 12px;box-shadow:none;margin:0}
+#scope button{display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;white-space:nowrap}
+#scope button:hover{background:#284454}
+#scope :is(button,select,input):focus-visible{outline:2px solid var(--mint);outline-offset:1px}
+#scope button:disabled{opacity:.42;cursor:default}
+#scope button[aria-pressed=true],#scope .primary{background:var(--mint);color:#09232c;border-color:transparent}
+#scope svg{width:19px;height:19px}
+#scope :is(header,.sRow,.sLogo){display:flex;align-items:center;gap:10px}
+#scope header{margin:0;letter-spacing:normal;justify-content:flex-start;padding:14px 18px;gap:15px;border-bottom:1px solid var(--line);flex:none}
+#scope .sLogo{border:1px solid #296562;background:#173b3e;color:var(--mint);width:44px;height:44px;justify-content:center;border-radius:13px}
+#scope .sLogo svg{height:28px;width:28px}
+#scope .sTitle{font-size:20px;font-weight:740;letter-spacing:-.03em}
+#scope small,#scope label,#scope .sNote{color:var(--quiet);font-size:12px;display:block}
+#scope .sRow>*{flex:1}
+#scope .sTabs{padding:3px;gap:2px;background:#081923;border:1px solid var(--line);border-radius:11px}
+#scope .sTabs button{min-height:34px;background:transparent;border:0}
+#scope .sTabs button[aria-pressed=true]{background:#244854;color:var(--mint)}
+#scope #sStatus{margin:0;color:var(--mint);font-size:13px;font-weight:650}
+#scope #sStatus:before{content:"";display:inline-block;width:8px;height:8px;background:currentColor;border-radius:50%;box-shadow:0 0 0 4px #ffffff0d;margin-right:9px}
+#scope #sExit{width:41px;padding:0}
+#scope .sBody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,22vw,335px)}
+#scope .sMain{min-height:0;display:flex;flex-direction:column;background:#091822}
+#scope .sStats{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr;padding:16px 0;background:#10232f;border-bottom:1px solid var(--line)}
+#scope .sStats>div{padding:0 clamp(9px,1.35vw,25px);min-width:0}
+#scope .sStats>div+div{border-left:1px solid #304956}
+#scope .sStats strong{display:block;white-space:nowrap;margin-top:4px;font:650 clamp(14px,1.28vw,23px) ui-monospace,Consolas,monospace;letter-spacing:-.04em}
+#scope #sValue0{color:var(--gold)}
+#scope #sValue2{color:var(--mint)}
+#scope .sChart{position:relative;flex:1;min-height:0;overflow:hidden}
+#scope canvas{background:transparent;border:none;display:block;width:100%;height:100%;cursor:crosshair;touch-action:none}
+#scope #sNotice{position:absolute;left:50%;top:47%;transform:translate(-50%,-50%);max-width:90%;width:max-content;padding:18px 24px;font-weight:600;text-align:center;line-height:1.65;color:#c6dfe8;background:#132e3c;border:1px solid #355466;border-radius:13px}
+#scope .sFoot{display:flex;align-items:center;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--quiet);padding:11px 18px;border-top:1px solid var(--line);background:#10232f}
+#scope #sHint{margin-left:auto}
+#scope .sLegend{display:inline-flex;align-items:center;gap:6px}
+#scope .sLegend:before{content:"";width:20px;height:2px;background:currentColor}
+#scope .sSide{min-height:0;overflow-y:auto;overscroll-behavior:contain;border-left:1px solid var(--line);scrollbar-width:none;background:#11232f}
+#scope .sBlock{border-bottom:1px solid var(--line);padding:17px;display:grid;gap:12px}
+#scope .sBlock b{font-size:15px}
+#scope .sBlock :is(input,select){display:block;width:100%;margin-top:5px;color:#edfaff;background:#0a1b26}
+#scope .sBlock input{font:600 17px ui-monospace,Consolas,monospace}
+#scope .sBlock label{font-weight:600}
+#scope .sSide .sRow{gap:7px}
+#scope #sTune{flex:2}
+#scope .sNote{line-height:1.52}
+#scope #sWarning{color:#ffbd73}
+#scope #sPeaks{display:grid;gap:5px}
+#scope #sPeaks button{font:600 13px ui-monospace,Consolas,monospace;min-height:37px;justify-content:space-between;background:#10212a}
+#scope #sPeaks button:hover{background:#264656}
+#scope #sPeaks span{color:var(--mint)}
+#scope #sFileName{overflow-wrap:anywhere;color:var(--mint)}
+#scope #sVDetails{white-space:pre-line;line-height:1.8}
+@media(max-width:1100px){
+ #scope .sLogo{display:none}
+ #scope header{gap:10px;padding:10px 13px}
+ #scope .sTitle{font-size:17px}
+ #scope .sStats{grid-template-columns:1fr 1fr;gap:10px;padding:10px}
+ #scope .sStats>div:nth-child(3){border:0}
+ #scope .sStats strong{margin-top:1px;font-size:16px}
+ #scope .sBlock{padding:12px;gap:9px}
+ #scope .sFoot{gap:7px}
+}
+@media(max-height:1040px){
+ #scope .sBlock{padding-block:10px;gap:8px}
+ #scope #sPeaks button{min-height:32px}
+}
+#scope #sPicker{position:relative;margin-left:auto;min-width:0;flex:0 1 292px;font-weight:500}
+#scope #sPicker span{color:inherit;font:inherit;letter-spacing:normal}
+#scope #sPicker span:before{display:none}
+#scope #sSelectSDR{width:100%;padding:5px 11px;gap:10px;justify-content:start;text-align:left;min-height:46px;background:#132c39}
+#scope #sSelectSDR:is(:hover,[aria-expanded=true]){border-color:#64dbbf;background:#173944}
+#scope #sSelectSDR svg{flex:none;color:var(--mint)}
+#scope #sSelectSDR svg:last-child{width:16px;margin-left:auto}
+#scope #sSelectSDR[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+#scope .sRead{display:grid;min-width:0;gap:2px}
+#scope .sRead>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#scope #sCurrent{font-size:14px}
+#scope #sDetail{font-weight:500;font-size:12px}
+#scope .sHeading{flex:none;min-width:145px;text-align:left;margin-right:clamp(6px,1vw,20px);display:grid;gap:2px}
+#scope #sStatus{display:flex;align-items:center;white-space:nowrap;padding-left:4px;line-height:1.4}
+#scope .sTabs{flex:none}
+#scope .sTitle{white-space:nowrap}
+#scope #sPicker[hidden]~#sExit{margin-left:auto}
+#scope #sMenu{position:absolute;z-index:5;top:calc(100% + 10px);right:0;width:min(438px,90vw);
+ background:#10232f;box-shadow:0 16px 42px #0009;border-radius:15px;border:1px solid #3a596b;overflow:hidden;
+ display:flex;flex-direction:column;max-height:calc(100dvh - 100px);font-size:14px}
+#scope .sMenuHead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 12px;border-bottom:1px solid var(--line);font-size:15px}
+#scope #sCount{font-weight:600;color:var(--mint);font-size:12px}
+#scope #sDevices{padding:7px;display:grid;gap:5px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#425f6e transparent}
+#scope #sDevices button{background:transparent;height:auto;padding:11px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;
+ gap:5px 10px;text-align:left;justify-items:start;white-space:normal;overflow-wrap:anywhere;border:1px solid transparent}
+#scope #sDevices button+button{border-top-color:var(--line)}
+#scope #sDevices button:not(:disabled):hover{background:#1c3745}
+#scope #sDevices button[aria-checked=true]{background:#153b40;border-color:#388779}
+#scope #sDevices button:disabled{opacity:.68}
+#scope #sDevices small{font-size:12px;line-height:1.45;font-weight:500;grid-column:1/-1}
+#scope #sDevices .sReceiverName{font-size:15px;line-height:1.4}
+#scope #sDevices .sTag{grid-column:2;grid-row:1;justify-self:end;font-size:11px;font-weight:650;line-height:1.5;background:#203e4f;color:#d5e9f3;border-radius:7px;padding:3px 7px}
+#scope #sDevices .sTag[data-kind=live]{background:#1b554f;color:#8cf6da}
+#scope #sDevices .sTag[data-kind=live]::before{content:"";display:inline-block;width:8px;height:4px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(-45deg);margin:0 6px 3px 1px}
+#scope #sDevices .sTag[data-kind=busy]{background:#443927;color:#ffdb8c}
+#scope #sDevices .sActivity{color:#deecf1;font-size:13px}
+#scope #sDevices .sNoteLine{padding-left:9px;border-left:2px solid #4f8791;color:#cde3ea}
+#scope #sConfirm{padding:16px;font-size:14px;line-height:1.5;overflow:auto}
+#scope #sConfirm b{font-size:16px;color:#ffda7c;overflow-wrap:anywhere}
+#scope #sConfirm p{font-size:14px;line-height:1.5;color:#dce8ef;margin:8px 0 16px}
+#scope #sUse{background:#ffdc83;color:#302511}
+@media(max-width:1100px){
+ #scope #sPicker{flex-basis:242px}
+ #scope #sSelectSDR{gap:6px;padding-inline:8px}
+ #scope #sStatus{font-size:12px}
+}
+@media(max-width:905px){
+ #scope header{gap:7px;padding-inline:10px}
+ #scope .sTabs button{font-size:13px;padding-inline:7px}
+ #scope #sSelectSDR svg:first-child{display:none}
+ #scope #sCurrent{font-size:13px}
+ #scope #sPicker{flex-basis:240px}
+ #scope #sExit{flex:none}
+ #scope .sTitle{font-size:16px;white-space:nowrap}
+}
+</style>
+<dialog id="scope" aria-labelledby="sTitle">
+<header>
+ <div class="sLogo"><svg viewBox="0 0 24 24"><path d="M2 19h20M2 15h3l2-5 2 5 3-12 3 12 2-6 2 6h3"/></svg></div>
+ <div class="sHeading"><div id="sTitle" class="sTitle">Signal analyser</div><div id="sStatus" role="status">Waiting</div></div>
+ <div class="sRow sTabs"><button id="sRF" aria-pressed="true">Spectrum</button><button id="sVNA" aria-pressed="false">VNA files</button></div>
+ <div id="sPicker">
+  <button type="button" id="sSelectSDR" aria-label="Choose analyser receiver" aria-expanded="false" aria-haspopup="dialog" aria-controls="sMenu">
+   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12v9M8 21h8M8 6a6 6 0 0 0 0 8m8-8a6 6 0 0 1 0 8M5 3a10 10 0 0 0 0 14M19 3a10 10 0 0 1 0 14"/><circle cx="12" cy="10" r="1.5"/></svg>
+   <span class="sRead"><b id="sCurrent">Automatic</b><small id="sDetail">Choose receiver</small></span>
+   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg>
+  </button>
+  <div id="sMenu" role="dialog" aria-label="Analyser receiver" hidden>
+   <div class="sMenuHead"><b>Receiver</b><small id="sCount">Checking…</small></div>
+   <div id="sDevices" role="radiogroup" aria-label="Receiver options"></div>
+   <div id="sConfirm" hidden>
+    <b id="sQuestion"></b><p id="sConsequence"></p>
+    <div class="sRow"><button type="button" id="sCancel">Cancel</button><button type="button" id="sUse" aria-describedby="sConsequence">Use once</button></div>
+   </div>
+  </div>
+ </div>
+
+ <button id="sExit" title="Close analyser" aria-label="Close analyser"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+</header>
+<div class="sBody">
+ <div class="sMain">
+  <div class="sStats">
+   <div><small id="sLabel0">Peak · MHz</small><strong id="sValue0">—</strong></div>
+   <div><small id="sLabel1">Peak level</small><strong id="sValue1">—</strong></div>
+   <div><small id="sLabel2">Above floor</small><strong id="sValue2">—</strong></div>
+   <div><small id="sLabel3">Noise floor</small><strong id="sValue3">—</strong></div>
+  </div>
+  <div class="sChart"><canvas id="sChart" aria-label="Signal plot. Select a point to measure its frequency and level."></canvas>
+   <div id="sNotice" role="status">Opening receiver…</div></div>
+  <div class="sFoot"><span id="sTrace" class="sLegend" style="color:#ffdc6c">Live</span><span id="sMaxLabel" class="sLegend" style="color:#aa9aff" hidden>Max hold</span>
+   <span id="sInfo"></span><span id="sHint">Tap the trace or waterfall to measure</span></div>
+ </div>
+ <div class="sSide" tabindex="0" role="region" aria-label="Analyser controls">
+  <div id="sRadio">
+   <div class="sBlock">
+    <div class="sRow"><button id="sPause" class="primary">Freeze</button><button id="sHold" aria-pressed="false">Max hold</button></div>
+    <label>Quick tune<select id="sPreset"></select></label>
+    <form id="sForm" style="display:grid;gap:10px">
+     <label>Centre · MHz<input id="sCentre" type="number" min="24" max="1766" step="any" required></label>
+     <label>Span<select id="sSpan"></select></label>
+     <div class="sRow"><button type="button" id="sOut" aria-label="Zoom out">−</button><button class="primary" id="sTune">Apply</button><button type="button" id="sIn" aria-label="Zoom in">+</button></div>
+    </form>
+    <label>RF gain<select id="sGain"><option value="0">Minimum · 0 dB</option><option value="10">Low · 10 dB</option><option value="20" selected>Normal · 20 dB</option><option value="30">High · 30 dB</option><option value="40">Very high · 40 dB</option><option value="50">Maximum</option></select></label>
+    <div id="sWarning" role="status" class="sNote" hidden></div>
+   </div>
+   <div class="sBlock">
+    <b>Marker</b>
+    <div class="sRow"><button id="sPeak" aria-pressed="true" title="Stop following the strongest signal">Track peak</button><button id="sMove">Centre here</button></div>
+    <small id="sDelta">Following the strongest signal</small>
+   </div>
+   <div class="sBlock"><b>Strongest signals</b><div id="sPeaks"></div></div>
+   <div class="sBlock"><small>Levels are relative to the receiver’s full scale. For a strong signal, lower the gain. Wide spans sweep in sections.</small></div>
+  </div>
+  <div id="sNetwork" hidden>
+   <div class="sBlock">
+    <b>Network measurements</b>
+    <span class="sNote">Open a Touchstone 1.x measurement from a VNA. Files stay on this device. The RTL-SDR can only receive.</span>
+    <button id="sChoose" class="primary">Open .s1p or .s2p</button><input id="sFile" type="file" accept=".s1p,.s2p" hidden>
+    <small id="sFileName"></small>
+    <label>Parameter<select id="sParam" disabled></select></label>
+    <label>Display<select id="sMetric" disabled></select></label>
+    <button id="sBest" disabled>Find best match</button>
+   </div>
+   <div class="sBlock"><b>At marker</b><div id="sVDetails">—</div></div>
+  </div>
+  <div class="sBlock"><button id="sSave" disabled>Export CSV</button></div>
+ </div>
+</div>
+</dialog>
